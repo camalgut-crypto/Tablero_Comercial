@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tablero Comercial 4DX · Nicaragua</title>
+  <link rel="icon" href="img/isotipo_full.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=2026121101">
+</head>
+<body>
+  <!-- ============ Ingreso ============ -->
+  <div id="login" class="login" hidden>
+    <div class="lado">
+      <img class="logo" src="img/logo_claro.png" alt="Instacredit">
+      <div>
+        <h1>Tablero <span>Comercial 4DX</span></h1>
+        <p>Gerencia Comercial · Nicaragua<br>Marcador, compromisos y acciones de cada equipo</p>
+      </div>
+      <img class="mascota" src="img/prestamito_meta.png" alt="">
+    </div>
+    <div class="formas">
+      <form id="flog">
+        <h2>Ingresar</h2>
+        <p class="muted small">Si ya usa App No Formalizado, es el mismo usuario y la misma contraseña.</p>
+        <label for="lu">Usuario</label><input id="lu" autocomplete="username" required>
+        <label for="lp">Contraseña</label><input id="lp" type="password" autocomplete="current-password" required>
+        <p id="lmsg" class="small error-txt"></p>
+        <button class="btn ancho">Entrar</button>
+        <p class="small centro">¿No tiene usuario? <a href="#" id="irRegistro">Regístrese aquí</a></p>
+      </form>
+      <form id="freg" hidden>
+        <h2>Registrarse</h2>
+        <p class="muted small">Su acceso queda pendiente hasta que el administrador lo apruebe.</p>
+        <label for="rn">Nombre completo</label><input id="rn" required>
+        <label for="ru">Usuario (ej. nombre.apellido)</label><input id="ru" autocomplete="username" required pattern="[A-Za-z0-9._\-]+">
+        <label for="rp">Contraseña (mínimo 8)</label><input id="rp" type="password" autocomplete="new-password" required minlength="8">
+        <p id="rmsg" class="small error-txt"></p>
+        <button class="btn ancho">Enviar solicitud</button>
+        <p class="small centro"><a href="#" id="irLogin">Volver a ingresar</a></p>
+      </form>
+      <form id="fclave" hidden>
+        <h2>Cambie su contraseña</h2>
+        <p class="muted small">Elija una contraseña propia de al menos 8 caracteres.</p>
+        <label for="cn1">Nueva contraseña</label><input id="cn1" type="password" autocomplete="new-password" required>
+        <label for="cn2">Repita la nueva contraseña</label><input id="cn2" type="password" autocomplete="new-password" required>
+        <p id="cmsg" class="small error-txt"></p>
+        <button class="btn ancho">Guardar y entrar</button>
+      </form>
+      <div id="pendiente" hidden>
+        <h2>Solicitud recibida</h2>
+        <p>Su acceso está <b>pendiente</b>. Cuando el administrador lo apruebe podrá entrar con su usuario.</p>
+        <button class="btn lin ancho" id="btnSalirPend">Salir</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ Aplicación ============ -->
+  <div id="app" hidden>
+    <header class="top">
+      <img src="img/logo_claro.png" alt="Instacredit">
+      <div class="tit">Tablero <span>Comercial 4DX</span></div>
+      <div class="acciones">
+        <span id="corte" class="small"></span>
+        <button id="btnTema" class="btn sec mini" title="Modo claro / oscuro">◐</button>
+        <span class="yo"><span id="yoNombre"></span> <span class="chip" id="yoRol"></span></span>
+        <button id="btnSalir" class="btn sec mini">Salir</button>
+      </div>
+    </header>
+    <nav class="tabs" id="tabs"></nav>
+    <main>
+      <div id="aviso" class="aviso" hidden></div>
+      <div id="cargando" class="cargando"><img src="img/prestamito_pensando.png" alt=""><p>Cargando…</p></div>
+      <section id="vMarcador" class="vista" hidden></section>
+      <section id="vFicha" class="vista" hidden></section>
+      <section id="vConfig" class="vista" hidden></section>
+      <section id="vUsuarios" class="vista" hidden></section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.3/dist/umd/supabase.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="config.js?v=2026121101"></script>
+  <script src="app.js?v=2026121101"></script>
+</body>
+</html>

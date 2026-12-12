@@ -1,0 +1,674 @@
+/* Tablero Comercial 4DX — Nicaragua.
+   Datos: Supabase (tablas tc_*). El proceso de carga sube totales por día y equipo BASE
+   (CDN, Corporativo, canal, Sin asignar); aquí se suman zonas, CDN y Total aplicando las asignaciones del mes.
+   Reglas: TABLERO_4DX_ESPECIFICACION.md. */
+'use strict';
+const CFG = window.TC_CONFIG;
+const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+const $ = (id) => document.getElementById(id);
+
+// ------------------------------------------------------------------ estructura comercial
+const ZONAS = {
+  'Zona 1': ['Chinandega', 'Zumen', 'Masaya', 'León', 'Jinotepe', 'Rivas'],
+  'Zona 2': ['Ciudad Jardín', 'Huembes', 'Matagalpa', 'Estelí', 'Juigalpa'],
+};
+const CDNS = [...ZONAS['Zona 1'], ...ZONAS['Zona 2']];
+const CANALES = ['Automotores', 'Call Center', 'Convenio', 'PYMES'];
+const TOTAL = 'Total Nicaragua', CDN = 'CDN', CORP = 'Corporativo', SIN = 'Sin asignar';
+const TARJETAS = ['Zona 1', 'Zona 2', 'Automotores', 'Call Center', 'PYMES', 'Convenio'];
+const ROLES = { admin: 'Administrador', gerencia: 'Gerencia', editor: 'Editor', lectura: 'Lectura', sistema: 'Sistema' };
+const UMBRAL = 6; // puntos por debajo de lo esperado para pasar de amarillo a rojo
+
+// Mismo criterio que worker/tc/catalogo.py (para leer el Excel de PPTO)
+const norm = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z]/g, '');
+const ALIAS = Object.fromEntries([...CDNS, CORP].map((c) => [norm(c), c]));
+Object.assign(ALIAS, { CJARDIN: 'Ciudad Jardín', LEN: 'León', AUTOMOTORES: 'Automotores', INDIGITAL: 'Call Center',
+  CALLCENTER: 'Call Center', TELEMERCADEO: 'Call Center', CONVENIO: 'Convenio', PYMES: 'PYMES', PYME: 'PYMES' });
+const equipoDe = (s) => ALIAS[norm(s)] || null;
+const nitDe = (v) => String(v ?? '').replace(/\.0+$/, '').replace(/\D/g, '').replace(/^0+/, '');
+
+// ------------------------------------------------------------------ formato
+const fN = (v) => (v == null || isNaN(v) ? '—' : Math.round(v).toLocaleString('es-NI'));
+const fC = (v) => (v == null || isNaN(v) ? '—' : 'C$' + fN(v));
+const fM = (v) => (v == null || isNaN(v) ? '—' : Math.abs(v) >= 1e6 ? 'C$' + (v / 1e6).toFixed(2) + ' M' : 'C$' + fN(v / 1e3) + ' mil');
+const fP = (v, d = 1) => (v == null || !isFinite(v) ? '—' : (v * 100).toFixed(d) + '%');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fFecha = (s) => (s ? s.slice(8, 10) + '-' + s.slice(5, 7) + '-' + s.slice(0, 4) : '—');
+const dia = (s) => new Date(s + 'T12:00:00').getDay(); // 0 domingo … 6 sábado
+const sumar = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const hoyManagua = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Managua' });
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const nombreMes = (s) => MESES[+s.slice(5, 7) - 1] + ' ' + s.slice(0, 4);
+
+function semaforo(cumpl, esperado) {
+  if (cumpl == null || !isFinite(cumpl) || !esperado) return 'nulo';
+  const b = (cumpl - esperado) * 100;
+  return b >= 0 ? 'verde' : b >= -UMBRAL ? 'amarillo' : 'rojo';
+}
+const sem = (cumpl, esperado, txt) => `<span class="sem ${semaforo(cumpl, esperado)}" title="Esperado a la fecha: ${fP(esperado)}">${txt ?? fP(cumpl)}</span>`;
+
+function toast(msg, ms = 2600) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(() => (t.hidden = true), ms); }
+const ok = (r) => { if (r.error) throw r.error; return r.data; };
+const errMsg = (e) => (e?.message || String(e)).replace(/^.*?ERROR:\s*/, '');
+
+// ------------------------------------------------------------------ estado
+const S = { perfil: null, misEquipos: [], D: null, M: null, vista: 'marcador', ficha: 'Total Nicaragua', medio: '' };
+const esAdmin = () => S.perfil?.rol === 'admin';
+const esGerencia = () => ['admin', 'gerencia'].includes(S.perfil?.rol);
+const puedeEditar = (eq) => esGerencia() || (S.perfil?.rol === 'editor' && S.misEquipos.includes(eq));
+const zonaDe = (eq) => {
+  for (const [z, cs] of Object.entries(ZONAS)) if (cs.includes(eq)) return z;
+  const a = S.D?.asignaciones.find((x) => x.equipo === eq)?.destino;
+  if (a in ZONAS) return a;
+  return a ? zonaDe(a) : null;
+};
+const puedeEditarDia = (eq) => puedeEditar(eq) || (S.perfil?.rol === 'editor' && S.misEquipos.includes(zonaDe(eq)));
+
+// ------------------------------------------------------------------ ingreso
+function mostrarForma(id) { for (const f of ['flog', 'freg', 'fclave', 'pendiente']) $(f).hidden = f !== id; }
+
+async function iniciar() {
+  aplicarTema(localStorage.getItem('tc_tema') || 'claro');
+  const { data } = await sb.auth.getSession();
+  if (data.session) await entrar(); else { $('login').hidden = false; mostrarForma('flog'); }
+}
+
+async function entrar() {
+  const { data: u } = await sb.auth.getUser();
+  const p = (await sb.from('tc_perfiles').select('*').eq('id', u.user.id).maybeSingle()).data;
+  $('login').hidden = false; $('app').hidden = true;
+  if (!p) { await sb.auth.signOut(); mostrarForma('flog'); $('lmsg').textContent = 'Su usuario no tiene acceso al tablero. Regístrese con el mismo usuario y contraseña.'; return; }
+  if (p.estado === 'pendiente') { mostrarForma('pendiente'); return; }
+  if (p.estado !== 'activo' || p.rol === 'sistema') { await sb.auth.signOut(); mostrarForma('flog'); $('lmsg').textContent = 'Su acceso está desactivado. Consulte al administrador.'; return; }
+  if (p.cambiar_clave) { S.perfil = p; mostrarForma('fclave'); return; }
+  S.perfil = p;
+  S.misEquipos = (await sb.from('tc_perfil_equipos').select('equipo').eq('perfil_id', p.id)).data?.map((r) => r.equipo) || [];
+  $('login').hidden = true; $('app').hidden = false;
+  $('yoNombre').textContent = p.nombre; $('yoRol').textContent = ROLES[p.rol];
+  armarTabs();
+  await cargar();
+  suscribir();
+}
+
+$('flog').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('lmsg').textContent = '';
+  try {
+    ok(await sb.auth.signInWithPassword({ email: $('lu').value.trim().toLowerCase() + CFG.DOMINIO, password: $('lp').value }));
+    await entrar();
+  } catch (err) { $('lmsg').textContent = /invalid/i.test(errMsg(err)) ? 'Usuario o contraseña incorrectos.' : errMsg(err); }
+});
+$('freg').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('rmsg').textContent = '';
+  try {
+    ok(await sb.rpc('tc_registrarse', { p_usuario: $('ru').value.trim().toLowerCase(), p_nombre: $('rn').value.trim(), p_password: $('rp').value }));
+    mostrarForma('pendiente');
+  } catch (err) { $('rmsg').textContent = errMsg(err); }
+});
+$('fclave').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('cmsg').textContent = '';
+  if ($('cn1').value.length < 8) return ($('cmsg').textContent = 'Mínimo 8 caracteres.');
+  if ($('cn1').value !== $('cn2').value) return ($('cmsg').textContent = 'Las contraseñas no coinciden.');
+  try { ok(await sb.auth.updateUser({ password: $('cn1').value })); ok(await sb.rpc('tc_clave_cambiada')); await entrar(); } catch (err) { $('cmsg').textContent = errMsg(err); }
+});
+$('irRegistro').onclick = (e) => { e.preventDefault(); mostrarForma('freg'); };
+$('irLogin').onclick = (e) => { e.preventDefault(); mostrarForma('flog'); };
+const salir = async () => { await sb.auth.signOut(); location.reload(); };
+$('btnSalir').onclick = salir; $('btnSalirPend').onclick = salir;
+
+function aplicarTema(t) { document.documentElement.dataset.tema = t; localStorage.setItem('tc_tema', t); }
+$('btnTema').onclick = () => aplicarTema(document.documentElement.dataset.tema === 'oscuro' ? 'claro' : 'oscuro');
+
+// ------------------------------------------------------------------ pestañas
+function armarTabs() {
+  const tabs = [['marcador', 'Marcador'], ['ficha', 'Fichas por equipo']];
+  if (esAdmin()) tabs.push(['config', 'Configuración'], ['usuarios', 'Usuarios']);
+  $('tabs').innerHTML = tabs.map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('');
+  $('tabs').onclick = (e) => { const v = e.target.dataset.v; if (v) { S.vista = v; pintar(); } };
+}
+
+// ------------------------------------------------------------------ datos
+async function todo(tabla, filtro = (q) => q) {
+  let out = [], desde = 0;
+  for (;;) {
+    const r = ok(await filtro(sb.from(tabla).select('*')).range(desde, desde + 999));
+    out = out.concat(r);
+    if (r.length < 1000) return out;
+    desde += 1000;
+  }
+}
+
+async function cargar() {
+  $('cargando').hidden = false;
+  try {
+    const carga = ok(await sb.from('tc_cargas').select('*').order('id', { ascending: false }).limit(1))[0];
+    if (!carga) { $('cargando').hidden = true; $('aviso').hidden = false; $('aviso').textContent = 'Todavía no hay datos cargados.'; return; }
+    const mes = carga.mes;
+    const finMes = new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 0)).toISOString().slice(0, 10);
+    const entre = (q) => q.gte('fecha', mes).lte('fecha', finMes);
+    const delMes = (q) => q.eq('mes', mes);
+    const [cal, diario, ases, emb, med, metasA, asig, fer, comp, acc, sal, compDia] = await Promise.all([
+      todo('tc_calendario', delMes), todo('tc_diario', entre), todo('tc_asesores_dia', entre),
+      todo('tc_embudo', delMes), todo('tc_medios', delMes), todo('tc_metas_asesor', delMes),
+      todo('tc_asignaciones', delMes), todo('tc_feriados', entre), todo('tc_compromisos_semana', delMes),
+      todo('tc_acciones'), todo('tc_salidas'), todo('tc_compromisos_dia', entre),
+    ]);
+    S.D = { carga, mes, finMes, cal, diario, ases, emb, med, metasA, asignaciones: asig, fer, comp, acc, sal, compDia };
+    S.M = modelo(S.D);
+    $('corte').textContent = `${nombreMes(mes)} · datos al ${fFecha(carga.datos_hasta)}`;
+    $('cargando').hidden = true;
+    pintar();
+  } catch (err) {
+    $('cargando').hidden = true; $('aviso').hidden = false; $('aviso').textContent = 'No se pudieron leer los datos: ' + errMsg(err);
+  }
+}
+
+let recarga;
+function suscribir() {
+  sb.channel('tc').on('postgres_changes', { event: '*', schema: 'public' }, (p) => {
+    if (!p.table?.startsWith('tc_')) return;
+    clearTimeout(recarga);
+    const intentar = async () => {
+      // si alguien está escribiendo en un formulario, se espera para no borrarle lo que lleva
+      if (document.activeElement?.closest('form')) { recarga = setTimeout(intentar, 3000); return; }
+      await cargar();
+    };
+    recarga = setTimeout(intentar, 600);
+  }).subscribe();
+}
+
+// ------------------------------------------------------------------ modelo
+function modelo(D) {
+  const hasta = D.carga.datos_hasta;
+  const fer = Object.fromEntries(D.fer.map((f) => [f.fecha, +f.valor]));
+  const cal = D.cal.map((c) => ({ ...c, peso: c.fecha in fer ? fer[c.fecha] : +c.peso })).sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
+  const semDe = Object.fromEntries(cal.map((c) => [c.fecha, c.semana]));
+  const dhMes = cal.reduce((s, c) => s + c.peso, 0);
+  const dhTrans = cal.filter((c) => c.fecha <= hasta).reduce((s, c) => s + c.peso, 0);
+  const esperado = dhMes ? dhTrans / dhMes : 0;
+  const maxSem = Math.max(...cal.map((c) => c.semana));
+  // Si los datos llegan hasta sábado o domingo, la semana ya cerró: se abre la siguiente
+  let semAct = (semDe[hasta] || 1) + ([0, 6].includes(dia(hasta)) ? 1 : 0);
+  const mesCerrado = hasta >= D.finMes || semAct > maxSem;
+  if (semAct > maxSem) semAct = maxSem;
+  const semAnt = mesCerrado ? maxSem : semAct - 1;
+  const semanas = {};
+  for (const c of cal) { const s = (semanas[c.semana] ||= { semana: c.semana, desde: c.fecha, hasta: c.fecha, dh: 0 }); s.hasta = c.fecha; s.dh += c.peso; }
+
+  // equipo base -> equipo efectivo (Corporativo asignado a un CDN pasa a ser ese CDN) y sus grupos
+  const destino = (eq) => { const a = D.asignaciones.find((x) => x.equipo === eq)?.destino; return a && CDNS.includes(a) ? a : eq; };
+  const grupos = (eqBase) => {
+    const eq = destino(eqBase), g = [eq, TOTAL];
+    if (CDNS.includes(eq) || eq === CORP) { g.push(CDN); const z = zonaDe(eq); if (z) g.push(z); }
+    return g;
+  };
+  const U = {};
+  const u = (k) => (U[k] ||= { equipo: k, meta: 0, real: 0, creditos: 0, metaN: 0, dias: {}, sem: {} });
+  for (const k of [TOTAL, CDN, 'Zona 1', ...ZONAS['Zona 1'], 'Zona 2', ...ZONAS['Zona 2'], CORP, ...CANALES]) u(k);
+  for (const r of D.diario) {
+    const s = semDe[r.fecha];
+    for (const g of grupos(r.equipo)) {
+      const x = u(g); x.meta += +r.meta; x.real += +r.real; x.creditos += +r.creditos;
+      const dd = (x.dias[r.fecha] ||= { meta: 0, real: 0, creditos: 0 }); dd.meta += +r.meta; dd.real += +r.real; dd.creditos += +r.creditos;
+      const ss = (x.sem[s] ||= { meta: 0, real: 0, creditos: 0 }); ss.meta += +r.meta; ss.real += +r.real; ss.creditos += +r.creditos;
+    }
+  }
+  for (const m of D.metasA) for (const g of grupos(m.equipo)) u(g).metaN += +m.meta_creditos;
+  for (const x of Object.values(U)) {
+    x.cumpl = x.meta ? x.real / x.meta : null;
+    x.deberia = x.meta * esperado;
+    x.cumplFecha = x.deberia ? x.real / x.deberia : null;
+    x.deberiaN = x.metaN * esperado;
+    x.cumplN = x.metaN ? x.creditos / x.metaN : null;
+    x.falta = Math.max(x.meta - x.real, 0);
+    x.pendDiario = dhMes - dhTrans > 0 ? x.falta / (dhMes - dhTrans) : null;
+    x.ticket = x.creditos ? x.real / x.creditos : null;
+  }
+  return { hasta, cal, semDe, dhMes, dhTrans, esperado, semAct, semAnt, mesCerrado, semanas, U, grupos, destino };
+}
+
+const compromiso = (eq, semana) => S.D.comp.find((c) => c.equipo === eq && c.semana === semana);
+// Suma de compromisos de la semana (Total = zonas + canales; Corporativo solo si no está asignado)
+function sumaCompromisos(semana) {
+  const eqs = ['Zona 1', 'Zona 2', ...CANALES];
+  if (!S.D.asignaciones.some((a) => a.equipo === CORP)) eqs.push(CORP);
+  let monto = 0, creditos = 0, n = 0;
+  for (const e of eqs) { const c = compromiso(e, semana); if (c && c.monto != null) { monto += +c.monto; creditos += +(c.creditos || 0); n++; } }
+  return { monto, creditos, n, de: eqs.length };
+}
+const sumaCdnDeZona = (zona, semana) => {
+  const cdns = Object.keys(S.M.U).filter((e) => (CDNS.includes(e) || e === CORP) && zonaDe(e) === zona);
+  let monto = 0, creditos = 0, n = 0;
+  for (const e of cdns) { const c = compromiso(e, semana); if (c && c.monto != null) { monto += +c.monto; creditos += +(c.creditos || 0); n++; } }
+  return { monto, creditos, n, de: cdns.length };
+};
+
+function semanaAnterior(eq) {
+  const M = S.M, s = M.semAnt;
+  if (s < 1) return null;
+  const x = M.U[eq].sem[s] || { meta: 0, real: 0, creditos: 0 };
+  const c = compromiso(eq, s);
+  return { semana: s, meta: x.meta, real: x.real, creditos: x.creditos, comp: c?.monto != null ? +c.monto : null,
+    compN: c?.creditos ?? null, cumplComp: c?.monto ? x.real / c.monto : null, cumplMeta: x.meta ? x.real / x.meta : null };
+}
+
+function accionesDe(eq, max) {
+  const hoy = hoyManagua();
+  const l = S.D.acc.filter((a) => a.equipo === eq)
+    .sort((a, b) => (a.principal ?? 9) - (b.principal ?? 9) || (a.fecha_fin || '9') .localeCompare(b.fecha_fin || '9'));
+  const lista = max ? l.filter((a) => a.principal).concat(l.filter((a) => !a.principal && !['hecha', 'no se hizo'].includes(a.estado))).slice(0, max) : l;
+  return lista.map((a) => {
+    const abierta = !['hecha', 'no se hizo'].includes(a.estado);
+    const venc = abierta && a.fecha_fin && a.fecha_fin < hoy ? 'vencida' : abierta && a.fecha_fin && a.fecha_fin <= sumar(hoy, 2) ? 'por vencer' : null;
+    return { ...a, venc };
+  });
+}
+const etqVenc = (v) => (v ? `<span class="etq ${v === 'vencida' ? 'bad' : 'warn'}">${v}</span>` : '');
+
+// ------------------------------------------------------------------ pintar
+function pintar() {
+  for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.vista);
+  for (const [v, id] of [['marcador', 'vMarcador'], ['ficha', 'vFicha'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) $(id).hidden = S.vista !== v;
+  if (!S.M) return;
+  ({ marcador: pintarMarcador, ficha: pintarFicha, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
+}
+
+function medidor(real, meta, deberia) {
+  if (!meta) return '';
+  const w = Math.min(real / meta, 1) * 100, m = Math.min(deberia / meta, 1) * 100;
+  return `<div class="medidor" role="img" aria-label="Real ${fP(real / meta)} de la meta; debería llevar ${fP(deberia / meta)}">
+    <div class="barra ${semaforo(real / meta, S.M.esperado)}" style="width:${w}%"></div><div class="marca" style="left:calc(${m}% - 1px)"></div></div>`;
+}
+
+function pintarMarcador() {
+  const M = S.M, T = M.U[TOTAL], sc = sumaCompromisos(M.semAct);
+  const s = M.semanas[M.semAct];
+  let h = `<div class="mci">
+    <div>
+      <div class="et">MCI · Colocación ${nombreMes(S.D.mes)}</div>
+      <div class="cifra">${fM(T.real)} <small>de ${fM(T.meta)}</small></div>
+      ${medidor(T.real, T.meta, T.deberia)}
+      <div class="fila">${sem(T.cumpl, M.esperado)} <span class="sub">del mes · a la fecha ${sem(T.cumplFecha, 1, fP(T.cumplFecha))}</span></div>
+      <div class="sub" style="margin-top:6px">${fN(T.creditos)} créditos de ${fN(T.metaN) || '—'} · ${T.metaN ? sem(T.cumplN, M.esperado) : ''}</div>
+    </div>
+    <div>
+      <div class="et">Debería llevar a la fecha</div>
+      <div class="cifra">${fP(M.esperado, 0)}</div>
+      <div class="sub">${fM(T.deberia)} · ${fN(T.deberiaN)} créditos</div>
+      <div class="sub">${M.dhTrans} de ${M.dhMes} días hábiles · falta ${fM(T.falta)}</div>
+    </div>
+    <div class="compromiso">
+      <div class="et" style="color:#fff">Compromisos de la semana S${M.semAct}</div>
+      <div class="cifra">${sc.n ? fM(sc.monto) : '—'}</div>
+      <div class="sub" style="color:#fff">${sc.n ? fN(sc.creditos) + ' créditos · ' : ''}${s ? fFecha(s.desde).slice(0, 5) + ' al ' + fFecha(s.hasta).slice(0, 5) : ''}
+        ${sc.n < sc.de ? `<br><b>Incompleto · ${sc.n} de ${sc.de}</b>` : ''}</div>
+    </div>
+  </div><div class="tarjetas">`;
+  for (const eq of TARJETAS) h += tarjeta(eq);
+  if (!S.D.asignaciones.some((a) => a.equipo === CORP) && M.U[CORP].meta) h += tarjeta(CORP, true);
+  h += `</div>`;
+  h += `<details class="caja" style="margin-top:14px"><summary><b>Detalle completo por equipo</b></summary>${tablaResumen(Object.keys(M.U))}</details>`;
+  $('vMarcador').innerHTML = h;
+  $('vMarcador').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = () => { S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar(); }));
+}
+
+function tarjeta(eq, sinAsignar) {
+  const M = S.M, x = M.U[eq], c = compromiso(eq, M.semAct), sa = semanaAnterior(eq);
+  const acc = accionesDe(eq, 3);
+  return `<div class="tarjeta">
+    <div class="cab"><h3 data-ficha="${esc(eq)}">${esc(eq)}${sinAsignar ? ' <span class="etq warn">sin asignar</span>' : ''}</h3>${sem(x.cumpl, M.esperado)}</div>
+    <div class="real">${fM(x.real)} <small>de ${fM(x.meta)}</small></div>
+    ${medidor(x.real, x.meta, x.deberia)}
+    <div class="linea"><span>${fN(x.creditos)} de ${x.metaN ? fN(x.metaN) : '—'} créditos</span>${x.metaN ? sem(x.cumplN, M.esperado) : ''}</div>
+    <div class="linea muted"><span>Debería llevar ${fP(M.esperado, 0)} · ${fM(x.deberia)}</span><span>a la fecha ${sem(x.cumplFecha, 1)}</span></div>
+    <div class="comp ${c?.monto != null ? '' : 'vacio'}">
+      <div class="small"><b>Compromiso S${M.semAct}</b>${c?.validado ? ' <span class="etq ok">validado</span>' : ''}</div>
+      ${c?.monto != null ? `<div class="cifra">${fC(c.monto)}</div><div class="small">${fN(c.creditos)} créditos</div>` : '<div class="small">Sin compromiso cargado</div>'}
+    </div>
+    ${sa ? `<details><summary>S${sa.semana}: ${sa.comp != null ? `compromiso ${fM(sa.comp)} · logró ${fM(sa.real)} · ${fP(sa.cumplComp, 0)}` : `logró ${fM(sa.real)} · sin compromiso`}</summary>
+      <div class="small">Meta semanal ${fC(sa.meta)} · cumplimiento de la meta ${fP(sa.cumplMeta)}<br>Créditos: ${fN(sa.creditos)}${sa.compN != null ? ' de ' + fN(sa.compN) + ' comprometidos' : ''}</div></details>` : ''}
+    <div><div class="small"><b>Acciones principales</b></div>
+      ${acc.length ? `<ol>${acc.map((a) => `<li>${esc(a.texto)} ${a.meta != null ? `<span class="muted">· meta ${fN(a.meta)} · real ${fN(a.real)}</span>` : ''} ${etqVenc(a.venc)}</li>`).join('')}</ol>` : '<div class="small muted">Sin acciones registradas</div>'}
+    </div>
+  </div>`;
+}
+
+function tablaResumen(eqs) {
+  const M = S.M;
+  const filas = eqs.filter((e) => M.U[e] && (M.U[e].meta || M.U[e].real)).map((e) => {
+    const x = M.U[e];
+    return `<tr class="${e === TOTAL ? 'total' : ''}"><td data-et="Equipo"><a href="#" data-ficha="${esc(e)}">${esc(e)}</a></td>
+      <td class="num" data-et="Meta">${fC(x.meta)}</td><td class="num" data-et="Real">${fC(x.real)}</td>
+      <td class="num" data-et="% mes">${sem(x.cumpl, M.esperado)}</td><td class="num" data-et="Debería llevar">${fC(x.deberia)}</td>
+      <td class="num" data-et="% a la fecha">${fP(x.cumplFecha)}</td><td class="num" data-et="Créditos">${fN(x.creditos)}</td>
+      <td class="num" data-et="Meta #">${x.metaN ? fN(x.metaN) : '—'}</td><td class="num" data-et="% #">${x.metaN ? sem(x.cumplN, M.esperado) : '—'}</td>
+      <td class="num" data-et="Falta">${fC(x.falta)}</td><td class="num" data-et="Por día hábil">${fC(x.pendDiario)}</td></tr>`;
+  }).join('');
+  return `<div class="tabla-wrap"><table class="t resp"><thead><tr><th>Equipo</th><th class="num">Meta</th><th class="num">Real</th><th class="num">% mes</th>
+    <th class="num">Debería llevar</th><th class="num">% a la fecha</th><th class="num">Créditos</th><th class="num">Meta #</th><th class="num">% #</th>
+    <th class="num">Falta</th><th class="num">Por día hábil</th></tr></thead><tbody>${filas}</tbody></table></div>`;
+}
+
+// ------------------------------------------------------------------ ficha por equipo
+function pintarFicha() {
+  const M = S.M, eq = S.ficha, x = M.U[eq];
+  const opciones = Object.keys(M.U).filter((e) => M.U[e].meta || M.U[e].real || TARJETAS.includes(e));
+  let h = `<div class="fila" style="margin-bottom:12px"><select id="selFicha" style="max-width:280px">${opciones.map((e) => `<option ${e === eq ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
+    <span class="muted small">${puedeEditar(eq) ? 'Puede editar esta ficha' : 'Solo lectura'}</span></div>
+    <div class="kpis">
+      <div class="kpi"><div class="et">Real del mes</div><div class="cifra">${fM(x.real)}</div><div class="small">de ${fC(x.meta)} · ${sem(x.cumpl, M.esperado)}</div></div>
+      <div class="kpi"><div class="et">Debería llevar (${fP(M.esperado, 0)})</div><div class="cifra">${fM(x.deberia)}</div><div class="small">a la fecha ${sem(x.cumplFecha, 1)}</div></div>
+      <div class="kpi"><div class="et">Créditos</div><div class="cifra">${fN(x.creditos)}</div><div class="small">de ${x.metaN ? fN(x.metaN) : '—'} · debería ${fN(x.deberiaN)}</div></div>
+      <div class="kpi"><div class="et">Falta para la meta</div><div class="cifra">${fM(x.falta)}</div><div class="small">${fC(x.pendDiario)} por día hábil</div></div>
+      <div class="kpi"><div class="et">Ticket promedio</div><div class="cifra">${fC(x.ticket)}</div></div>
+    </div>
+    <div class="dos"><div>${cajaCompromiso(eq)}</div><div>${cajaSemanas(eq)}</div></div>
+    ${eq.startsWith('Zona') ? `<div class="caja"><h3>CDN de ${esc(eq)}</h3>${tablaResumen(Object.keys(M.U).filter((e) => (CDNS.includes(e) || e === CORP) && zonaDe(e) === eq))}${hallazgosCdn(eq)}</div>` : ''}
+    ${[TOTAL, CDN].includes(eq) ? `<div class="caja"><h3>Equipos</h3>${tablaResumen(Object.keys(M.U).filter((e) => e !== eq))}</div>` : ''}
+    <div class="dos"><div>${cajaEmbudo(eq)}</div><div>${cajaMedios(eq)}</div></div>
+    ${cajaAcciones(eq)}
+    ${cajaAsesores(eq)}`;
+  $('vFicha').innerHTML = h;
+  $('selFicha').onchange = (e) => { S.ficha = e.target.value; pintar(); };
+  $('vFicha').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; pintar(); }));
+  conectarCompromiso(eq); conectarAcciones(eq);
+  const sm = $('selMedio'); if (sm) sm.onchange = (e) => { S.medio = e.target.value; pintar(); };
+}
+
+const equiposDe = (eq) => {
+  if (eq === TOTAL) return null;
+  if (eq === CDN) return [...CDNS, CORP];
+  if (eq in ZONAS) return Object.keys(S.M.U).filter((e) => (CDNS.includes(e) || e === CORP) && zonaDe(e) === eq);
+  return [eq];
+};
+// equipos base que suman a esta unidad (para embudo, medios y asesores)
+const baseDe = (eq) => {
+  const todos = [...CDNS, CORP, ...CANALES, SIN];
+  return todos.filter((b) => S.M.grupos(b).includes(eq));
+};
+
+function cajaCompromiso(eq) {
+  const M = S.M, c = compromiso(eq, M.semAct) || {}, ed = puedeEditar(eq) && !M.mesCerrado;
+  const s = M.semanas[M.semAct], metaSem = M.U[eq].sem[M.semAct]?.meta || 0;
+  const control = eq in ZONAS ? sumaCdnDeZona(eq, M.semAct) : null;
+  const dis = ed ? '' : 'disabled';
+  return `<div class="caja"><h3>Compromiso semana S${M.semAct} <span class="muted small">${s ? fFecha(s.desde) + ' al ' + fFecha(s.hasta) : ''}</span></h3>
+    <p class="small muted">Meta de la semana: ${fC(metaSem)} (${s?.dh ?? 0} días hábiles)</p>
+    <form id="fComp" class="form-grid">
+      <label>Compromiso C$<input id="cMonto" type="number" min="0" step="100" value="${c.monto ?? ''}" ${dis}></label>
+      <label># de créditos<input id="cCred" type="number" min="0" step="1" value="${c.creditos ?? ''}" ${dis}></label>
+      <label class="ancho2">Hallazgo 1<input id="cH1" maxlength="300" value="${esc(c.hallazgo1)}" ${dis}></label>
+      <label class="ancho2">Hallazgo 2<input id="cH2" maxlength="300" value="${esc(c.hallazgo2)}" ${dis}></label>
+      <label class="ancho2">Hallazgo 3<input id="cH3" maxlength="300" value="${esc(c.hallazgo3)}" ${dis}></label>
+      <div class="ancho2 fila">${ed ? '<button class="btn">Guardar compromiso</button>' : ''}
+        ${c.validado ? '<span class="etq ok">Validado por Gerencia</span>' : c.monto != null ? '<span class="etq">Sin validar</span>' : ''}
+        ${esGerencia() && c.monto != null ? `<button type="button" class="btn lin" id="btnValidar">${c.validado ? 'Quitar validación' : 'Validar'}</button>` : ''}</div>
+    </form>
+    ${control ? `<p class="small muted">Control: compromisos de sus CDN suman ${fC(control.monto)} · ${fN(control.creditos)} créditos (${control.n} de ${control.de} cargados)</p>` : ''}
+    ${eq === TOTAL ? (() => { const t = sumaCompromisos(M.semAct); return `<p class="small">Suma de compromisos (zonas + canales): <b>${fC(t.monto)}</b> · ${fN(t.creditos)} créditos ${t.n < t.de ? `<span class="etq warn">incompleto · ${t.n} de ${t.de}</span>` : ''}</p>`; })() : ''}
+  </div>`;
+}
+
+function conectarCompromiso(eq) {
+  const f = $('fComp'); if (!f) return;
+  const M = S.M;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const val = (id) => ($(id).value === '' ? null : +$(id).value);
+    const txt = (id) => $(id).value.trim() || null;
+    try {
+      ok(await sb.from('tc_compromisos_semana').upsert({ mes: S.D.mes, semana: M.semAct, equipo: eq, monto: val('cMonto'), creditos: val('cCred'),
+        hallazgo1: txt('cH1'), hallazgo2: txt('cH2'), hallazgo3: txt('cH3') }));
+      toast('Compromiso guardado'); await cargar();
+    } catch (err) { toast('No se guardó: ' + errMsg(err), 5000); }
+  };
+  const bv = $('btnValidar');
+  if (bv) bv.onclick = async () => {
+    const c = compromiso(eq, M.semAct);
+    try { ok(await sb.from('tc_compromisos_semana').update({ validado: !c.validado }).match({ mes: S.D.mes, semana: M.semAct, equipo: eq })); toast(c.validado ? 'Validación quitada' : 'Compromiso validado'); await cargar(); }
+    catch (err) { toast('Error: ' + errMsg(err), 5000); }
+  };
+}
+
+function cajaSemanas(eq) {
+  const M = S.M, x = M.U[eq];
+  const filas = Object.values(M.semanas).map((s) => {
+    const r = x.sem[s.semana] || { meta: 0, real: 0, creditos: 0 }, c = compromiso(eq, s.semana);
+    const futura = s.desde > M.hasta;
+    return `<tr><td data-et="Semana"><b>S${s.semana}</b> <span class="muted small">${fFecha(s.desde).slice(0, 5)}–${fFecha(s.hasta).slice(0, 5)}</span></td>
+      <td class="num" data-et="Meta">${fC(r.meta)}</td><td class="num" data-et="Compromiso">${c?.monto != null ? fC(c.monto) : '—'}</td>
+      <td class="num" data-et="Real">${futura ? '—' : fC(r.real)}</td><td class="num" data-et="% meta">${futura || !r.meta ? '—' : fP(r.real / r.meta, 0)}</td>
+      <td class="num" data-et="% compromiso">${futura || !c?.monto ? '—' : fP(r.real / c.monto, 0)}</td><td class="num" data-et="Créditos">${futura ? '—' : fN(r.creditos)}</td></tr>`;
+  }).join('');
+  return `<div class="caja"><h3>Semana a semana</h3><div class="tabla-wrap"><table class="t resp"><thead><tr><th>Semana</th><th class="num">Meta</th>
+    <th class="num">Compromiso</th><th class="num">Real</th><th class="num">% meta</th><th class="num">% compr.</th><th class="num">Créditos</th></tr></thead>
+    <tbody>${filas}</tbody></table></div><p class="small muted">La semana en curso tiene datos hasta el ${fFecha(M.hasta)}.</p></div>`;
+}
+
+function hallazgosCdn(zona) {
+  const M = S.M, eqs = equiposDe(zona);
+  const l = eqs.map((e) => [e, compromiso(e, M.semAct)]).filter(([, c]) => c && (c.hallazgo1 || c.hallazgo2 || c.hallazgo3));
+  if (!l.length) return '<p class="small muted">Sus CDN no han registrado hallazgos esta semana.</p>';
+  return `<h3 style="margin-top:12px">Hallazgos de sus CDN (S${M.semAct})</h3><ul class="small">${l.map(([e, c]) =>
+    `<li><b>${esc(e)}:</b> ${[c.hallazgo1, c.hallazgo2, c.hallazgo3].filter(Boolean).map(esc).join(' · ')}</li>`).join('')}</ul>`;
+}
+
+function cajaEmbudo(eq) {
+  const bases = baseDe(eq), M = S.M;
+  const e = { solicitudes: 0, en_analisis: 0, aprobados_sin_formalizar: 0, tud: 0, rechazados: 0, formalizados: 0 };
+  for (const r of S.D.emb) if (bases.includes(r.equipo)) for (const k in e) e[k] += +r[k];
+  e.formalizados = M.U[eq].creditos;
+  const aprob = e.aprobados_sin_formalizar + e.formalizados + e.tud;
+  const pasos = [['Solicitudes', e.solicitudes], ['En análisis', e.en_analisis], ['Aprobados', aprob], ['Rechazados', e.rechazados],
+    ['Aprobados sin formalizar', e.aprobados_sin_formalizar], ['TUD', e.tud], ['Formalizados', e.formalizados]];
+  const max = Math.max(1, ...pasos.map((p) => p[1]));
+  return `<div class="caja"><h3>Embudo de solicitudes</h3><div class="embudo">${pasos.map(([t, v]) =>
+    `<div class="paso"><span>${t}</span><div class="b" style="width:${(v / max) * 100}%"></div><span class="num">${fN(v)}</span></div>`).join('')}</div>
+    <p class="small"><b>% formalización: ${fP(aprob ? e.formalizados / aprob : null)}</b> <span class="muted">(formalizados ÷ aprobados; los aprobados incluyen sin formalizar, formalizados y TUD)</span></p></div>`;
+}
+
+function cajaMedios(eq) {
+  const bases = baseDe(eq), m = {};
+  for (const r of S.D.med) if (bases.includes(r.equipo)) {
+    const x = (m[r.medio] ||= { medio: r.medio, solicitudes: 0, formalizados: 0, monto: 0 });
+    x.solicitudes += +r.solicitudes; x.formalizados += +r.formalizados; x.monto += +r.monto;
+  }
+  const todos = Object.values(m).sort((a, b) => b.monto - a.monto);
+  const l = S.medio ? todos.filter((x) => x.medio === S.medio) : todos;
+  return `<div class="caja"><h3>Medios de captación</h3>
+    <select id="selMedio" style="max-width:300px;margin-bottom:8px"><option value="">Todos los medios</option>${todos.map((x) => `<option ${x.medio === S.medio ? 'selected' : ''}>${esc(x.medio)}</option>`).join('')}</select>
+    <div class="tabla-wrap" style="max-height:340px"><table class="t resp"><thead><tr><th>Medio</th><th class="num">Solicitudes</th><th class="num">Formalizados</th><th class="num">Monto</th><th class="num">% conversión</th></tr></thead>
+    <tbody>${l.map((x) => `<tr><td data-et="Medio">${esc(x.medio)}</td><td class="num" data-et="Solicitudes">${fN(x.solicitudes)}</td><td class="num" data-et="Formalizados">${fN(x.formalizados)}</td>
+      <td class="num" data-et="Monto">${fC(x.monto)}</td><td class="num" data-et="% conversión">${x.solicitudes ? fP(x.formalizados / x.solicitudes) : '—'}</td></tr>`).join('')}</tbody></table></div>
+    <p class="small muted">"SIN MEDIO": solicitudes sin medio registrado en Genesis. El medio suele llenarse cuando la solicitud avanza, por eso la conversión de los medios con nombre sale alta.</p></div>`;
+}
+
+function cajaAcciones(eq) {
+  const ed = puedeEditar(eq), l = accionesDe(eq);
+  const fila = (a) => `<tr><td data-et="Acción">${a.principal ? `<span class="etq ok">#${a.principal}</span> ` : ''}${esc(a.texto)} ${etqVenc(a.venc)}${a.comentario ? `<div class="small muted">${esc(a.comentario)}</div>` : ''}</td>
+    <td data-et="Responsable">${esc(a.responsable)}</td><td data-et="Inicio – fin" class="num">${fFecha(a.fecha_inicio)} – ${fFecha(a.fecha_fin)}</td>
+    <td data-et="Estado">${esc(a.estado)}</td><td class="num" data-et="Meta">${fN(a.meta)}</td><td class="num" data-et="Real">${fN(a.real)}</td>
+    <td>${ed ? `<button class="btn lin mini" data-acc="${a.id}">Editar</button>` : ''}</td></tr>`;
+  return `<div class="caja"><h3>Acciones</h3>
+    ${l.length ? `<div class="tabla-wrap"><table class="t resp"><thead><tr><th>Acción</th><th>Responsable</th><th class="num">Inicio – fin</th><th>Estado</th><th class="num">Meta</th><th class="num">Real</th><th></th></tr></thead>
+    <tbody>${l.map(fila).join('')}</tbody></table></div>` : '<p class="small muted">Sin acciones registradas.</p>'}
+    ${ed ? `<details id="detAcc" style="margin-top:10px"><summary class="btn lin mini" style="display:inline-block">+ Nueva acción</summary>
+      <form id="fAcc" class="form-grid" style="margin-top:10px"><input type="hidden" id="aId">
+        <label class="ancho2">Acción<input id="aTexto" required maxlength="300"></label>
+        <label>Responsable<input id="aResp" maxlength="120"></label>
+        <label>Fecha de inicio<input id="aIni" type="date"></label><label>Fecha de fin<input id="aFin" type="date"></label>
+        <label>Estado<select id="aEst"><option>pendiente</option><option>en curso</option><option>hecha</option><option>no se hizo</option></select></label>
+        <label>Meta<input id="aMeta" type="number" step="any"></label><label>Real<input id="aReal" type="number" step="any"></label>
+        <label>Principal en el marcador<select id="aPrin"><option value="">No</option><option>1</option><option>2</option><option>3</option></select></label>
+        <label class="ancho2">Comentario<input id="aCom" maxlength="300"></label>
+        <div class="ancho2 fila"><button class="btn">Guardar acción</button><button type="button" class="btn lin" id="aBorrar" hidden>Borrar</button></div>
+      </form></details>` : ''}</div>`;
+}
+
+function conectarAcciones(eq) {
+  const f = $('fAcc'); if (!f) return;
+  const campos = { aTexto: 'texto', aResp: 'responsable', aIni: 'fecha_inicio', aFin: 'fecha_fin', aEst: 'estado', aMeta: 'meta', aReal: 'real', aPrin: 'principal', aCom: 'comentario' };
+  $('vFicha').querySelectorAll('[data-acc]').forEach((b) => (b.onclick = () => {
+    const a = S.D.acc.find((x) => x.id === +b.dataset.acc);
+    $('aId').value = a.id; for (const [id, k] of Object.entries(campos)) $(id).value = a[k] ?? '';
+    $('aBorrar').hidden = false; $('detAcc').open = true; $('aTexto').focus();
+  }));
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const row = { equipo: eq };
+    for (const [id, k] of Object.entries(campos)) { const v = $(id).value.trim(); row[k] = v === '' ? null : ['meta', 'real', 'principal'].includes(k) ? +v : v; }
+    try {
+      // una sola acción por número de "principal" en el equipo
+      if (row.principal) for (const o of S.D.acc.filter((x) => x.equipo === eq && x.principal === row.principal && x.id !== +$('aId').value))
+        ok(await sb.from('tc_acciones').update({ principal: null }).eq('id', o.id));
+      if ($('aId').value) ok(await sb.from('tc_acciones').update(row).eq('id', +$('aId').value));
+      else ok(await sb.from('tc_acciones').insert(row));
+      toast('Acción guardada'); await cargar();
+    } catch (err) { toast('No se guardó: ' + errMsg(err), 5000); }
+  };
+  $('aBorrar').onclick = async () => {
+    if (!confirm('¿Borrar esta acción?')) return;
+    try { ok(await sb.from('tc_acciones').delete().eq('id', +$('aId').value)); toast('Acción borrada'); await cargar(); } catch (err) { toast('Error: ' + errMsg(err), 5000); }
+  };
+}
+
+function cajaAsesores(eq) {
+  const M = S.M, bases = baseDe(eq), A = {};
+  const salidas = Object.fromEntries(S.D.sal.map((s) => [s.nit, s]));
+  for (const m of S.D.metasA) if (bases.includes(m.equipo)) A[m.nit] = { nit: m.nit, nombre: m.nombre, equipo: M.destino(m.equipo), meta: +m.meta_monto, metaN: +m.meta_creditos, real: 0, creditos: 0, dias: new Set() };
+  for (const r of S.D.ases) if (bases.includes(r.equipo)) {
+    const a = (A[r.nit] ||= { nit: r.nit, nombre: r.promotor, equipo: M.destino(r.equipo), meta: 0, metaN: 0, real: 0, creditos: 0, dias: new Set() });
+    a.real += +r.real; a.creditos += +r.creditos; if (+r.real > 0) a.dias.add(r.fecha);
+  }
+  const l = Object.values(A).sort((a, b) => b.real - a.real);
+  l.forEach((a, i) => (a.rank = i + 1));
+  const e = M.esperado;
+  return `<div class="caja"><h3>Números del equipo (${l.length} asesores)</h3><div class="tabla-wrap"><table class="t resp"><thead><tr>
+    <th>#</th><th>Asesor</th>${eq in ZONAS || [TOTAL, CDN].includes(eq) ? '<th>Equipo</th>' : ''}<th class="num">Colocación</th><th class="num">Meta</th><th class="num">% mes</th><th class="num">% a la fecha</th>
+    <th class="num">Debería llevar</th><th class="num">Créditos</th><th class="num">Meta #</th><th class="num">% # mes</th><th class="num">% # a la fecha</th><th class="num">Días que colocó</th></tr></thead><tbody>
+    ${l.map((a) => { const s = salidas[a.nit]; return `<tr class="${s ? 'salio' : ''}"><td data-et="Ranking">${a.rank}</td>
+      <td data-et="Asesor">${esc(a.nombre)}${s ? ` <span class="etq">salió ${fFecha(s.fecha_salida)}</span>` : ''}</td>
+      ${eq in ZONAS || [TOTAL, CDN].includes(eq) ? `<td data-et="Equipo">${esc(a.equipo)}</td>` : ''}
+      <td class="num" data-et="Colocación">${fC(a.real)}</td><td class="num" data-et="Meta">${a.meta ? fC(a.meta) : '—'}</td>
+      <td class="num" data-et="% mes">${a.meta ? sem(a.real / a.meta, e) : '—'}</td><td class="num" data-et="% a la fecha">${a.meta ? fP(a.real / (a.meta * e)) : '—'}</td>
+      <td class="num" data-et="Debería llevar">${a.meta ? fC(a.meta * e) : '—'}</td><td class="num" data-et="Créditos">${fN(a.creditos)}</td>
+      <td class="num" data-et="Meta #">${a.metaN ? fN(a.metaN) : '—'}</td><td class="num" data-et="% # mes">${a.metaN ? sem(a.creditos / a.metaN, e) : '—'}</td>
+      <td class="num" data-et="% # a la fecha">${a.metaN ? fP(a.creditos / (a.metaN * e)) : '—'}</td><td class="num" data-et="Días que colocó">${a.dias.size}</td></tr>`; }).join('')}
+    </tbody></table></div>${S.D.metasA.length ? '' : '<p class="small muted">Las metas por asesor aparecen cuando el administrador sube el Excel de PPTO del mes.</p>'}</div>`;
+}
+
+// ------------------------------------------------------------------ configuración (administrador)
+function pintarConfig() {
+  const M = S.M, D = S.D, asig = D.asignaciones.find((a) => a.equipo === CORP)?.destino || '';
+  $('vConfig').innerHTML = `
+    <div class="caja"><h3>Metas por asesor (Excel PPTO)</h3>
+      <p class="small muted">Suba el Excel del mes (hoja <b>PPTO</b>: CEDULA, NOMBRE, OFICINA, PUESTO, META GENERAL, Q CREDITOS). Reemplaza las metas por asesor del mes de la fecha del archivo.
+      Metas cargadas para ${nombreMes(D.mes)}: <b>${D.metasA.length}</b> asesores.</p>
+      <input type="file" id="fPpto" accept=".xlsx,.xls" style="max-width:420px"><div id="ppPrev"></div></div>
+    <div class="caja"><h3>Asignación de Corporativo · ${nombreMes(D.mes)}</h3>
+      <p class="small muted">Corporativo no tiene dueño. Mientras no se asigne suma al total Nicaragua y al CDN, pero a ninguna zona.</p>
+      <div class="fila"><select id="selCorp" style="max-width:260px"><option value="">Sin asignar</option>${['Zona 1', 'Zona 2', ...CDNS].map((d) => `<option ${d === asig ? 'selected' : ''}>${d}</option>`).join('')}</select>
+      <button class="btn" id="btnCorp">Guardar</button></div></div>
+    <div class="caja"><h3>Días hábiles y feriados</h3>
+      <p class="small muted">El calendario sale de la meta diaria (${M.dhMes} días hábiles en ${nombreMes(D.mes)}). Aquí puede corregir un día: 0 = no hábil, 0.5 = medio día, 1 = completo.</p>
+      <div class="fila"><input type="date" id="fFec" style="max-width:170px"><select id="fVal" style="max-width:110px"><option>0</option><option>0.5</option><option>1</option></select>
+      <input id="fDes" placeholder="Descripción" style="max-width:260px"><button class="btn" id="btnFer">Guardar día</button></div>
+      <p class="small">${D.fer.length ? D.fer.map((f) => `${fFecha(f.fecha)} = ${f.valor} ${esc(f.descripcion || '')} <a href="#" data-borrafer="${f.fecha}">quitar</a>`).join(' · ') : 'Sin correcciones.'}</p></div>
+    <div class="caja"><h3>Cierre de semanas</h3><p class="small muted">Una semana cerrada solo la puede modificar el administrador.</p>
+      <div id="semCierre" class="fila"></div></div>
+    <div class="caja"><h3>Última carga</h3><p class="small">Carga #${D.carga.id} · ${new Date(D.carga.cargado_en).toLocaleString('es-NI')} · datos hasta ${fFecha(D.carga.datos_hasta)}</p>
+      <ul class="small">${(D.carga.avisos || []).map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div>`;
+  $('fPpto').onchange = leerPpto;
+  $('btnCorp').onclick = async () => {
+    const v = $('selCorp').value;
+    try {
+      if (v) ok(await sb.from('tc_asignaciones').upsert({ mes: D.mes, equipo: CORP, destino: v }));
+      else ok(await sb.from('tc_asignaciones').delete().match({ mes: D.mes, equipo: CORP }));
+      toast('Asignación guardada'); await cargar();
+    } catch (err) { toast('Error: ' + errMsg(err), 5000); }
+  };
+  $('btnFer').onclick = async () => {
+    if (!$('fFec').value) return toast('Elija la fecha');
+    try { ok(await sb.from('tc_feriados').upsert({ fecha: $('fFec').value, valor: +$('fVal').value, descripcion: $('fDes').value || null })); toast('Día guardado'); await cargar(); }
+    catch (err) { toast('Error: ' + errMsg(err), 5000); }
+  };
+  $('vConfig').querySelectorAll('[data-borrafer]').forEach((a) => (a.onclick = async (e) => {
+    e.preventDefault(); try { ok(await sb.from('tc_feriados').delete().eq('fecha', a.dataset.borrafer)); await cargar(); } catch (err) { toast('Error: ' + errMsg(err)); }
+  }));
+  pintarCierres();
+}
+
+async function pintarCierres() {
+  const D = S.D, cerr = ok(await sb.from('tc_semanas_cerradas').select('semana').eq('mes', D.mes)).map((r) => r.semana);
+  $('semCierre').innerHTML = Object.values(S.M.semanas).map((s) => `<button class="btn ${cerr.includes(s.semana) ? '' : 'lin'} mini" data-sem="${s.semana}">S${s.semana} ${cerr.includes(s.semana) ? '· cerrada (abrir)' : '· abierta (cerrar)'}</button>`).join('');
+  $('semCierre').querySelectorAll('[data-sem]').forEach((b) => (b.onclick = async () => {
+    const s = +b.dataset.sem;
+    try {
+      if (cerr.includes(s)) ok(await sb.from('tc_semanas_cerradas').delete().match({ mes: D.mes, semana: s }));
+      else ok(await sb.from('tc_semanas_cerradas').insert({ mes: D.mes, semana: s, cerrada_por: S.perfil.id }));
+      pintarCierres();
+    } catch (err) { toast('Error: ' + errMsg(err), 5000); }
+  }));
+}
+
+async function leerPpto(e) {
+  const file = e.target.files[0]; if (!file) return;
+  const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+  const hoja = wb.Sheets['PPTO'] || wb.Sheets[wb.SheetNames.find((n) => norm(n) === 'PPTO')];
+  if (!hoja) return ($('ppPrev').innerHTML = '<p class="error-txt">El archivo no tiene la hoja PPTO.</p>');
+  const filas = XLSX.utils.sheet_to_json(hoja, { defval: null }).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [norm(k), v])));
+  const rows = [], errores = [];
+  let mes = null;
+  for (const r of filas) {
+    if (!r.NOMBRE) continue;
+    const equipo = equipoDe(r.OFICINA) || equipoDe(r.CANAL);
+    if (!equipo) { errores.push(`${r.NOMBRE}: oficina "${r.OFICINA}" no reconocida`); continue; }
+    const f = r.FECHA instanceof Date ? r.FECHA : null;
+    if (f && !mes) mes = `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-01`;
+    const nit = nitDe(r.CEDULA) || 'SIN NIT · ' + String(r.NOMBRE).trim();
+    rows.push({ nit, nombre: String(r.NOMBRE).trim(), equipo, puesto: r.PUESTO ? String(r.PUESTO).trim() : null,
+      meta_monto: +(r.METAGENERAL || 0), meta_creditos: +(r.QCREDITOS || 0) });
+  }
+  mes ||= S.D.mes;
+  // sin cédulas repetidas
+  const unicos = Object.values(Object.fromEntries(rows.map((r) => [r.nit, { ...r, mes }])));
+  const porEq = {};
+  for (const r of unicos) { const x = (porEq[r.equipo] ||= { n: 0, monto: 0, cred: 0 }); x.n++; x.monto += r.meta_monto; x.cred += r.meta_creditos; }
+  const metaSql = (eq) => S.D.diario.filter((d) => d.equipo === eq).reduce((s, d) => s + +d.meta, 0);
+  $('ppPrev').innerHTML = `<p class="small">Mes del archivo: <b>${nombreMes(mes)}</b> · ${unicos.length} asesores${unicos.some((r) => r.nit.startsWith('SIN NIT')) ? ` · <span class="etq warn">${unicos.filter((r) => r.nit.startsWith('SIN NIT')).length} sin cédula ("PEDIR NIT")</span>` : ''}</p>
+    ${errores.length ? `<p class="error-txt small">${errores.map(esc).join('<br>')}</p>` : ''}
+    <div class="tabla-wrap"><table class="t"><thead><tr><th>Equipo</th><th class="num">Asesores</th><th class="num">Meta PPTO</th><th class="num">Meta del sistema</th><th class="num">Meta #</th></tr></thead><tbody>
+    ${Object.entries(porEq).map(([eq, x]) => `<tr><td>${esc(eq)}</td><td class="num">${x.n}</td><td class="num">${fC(x.monto)}</td><td class="num">${mes === S.D.mes ? fC(metaSql(eq)) : '—'}</td><td class="num">${fN(x.cred)}</td></tr>`).join('')}
+    </tbody></table></div><button class="btn" id="btnPpto" style="margin-top:8px">Guardar metas de ${nombreMes(mes)}</button>`;
+  $('btnPpto').onclick = async () => {
+    try {
+      ok(await sb.from('tc_metas_asesor').delete().eq('mes', mes));
+      ok(await sb.from('tc_metas_asesor').insert(unicos));
+      toast(`Metas de ${unicos.length} asesores guardadas`); await cargar();
+    } catch (err) { toast('Error: ' + errMsg(err), 6000); }
+  };
+}
+
+// ------------------------------------------------------------------ usuarios (administrador)
+async function pintarUsuarios() {
+  const perfiles = ok(await sb.from('tc_perfiles').select('*').order('estado').order('nombre'));
+  const pe = ok(await sb.from('tc_perfil_equipos').select('*'));
+  const eqs = ['Zona 1', 'Zona 2', ...CDNS, CORP, ...CANALES];
+  $('vUsuarios').innerHTML = `<div class="caja"><h3>Usuarios</h3><p class="small muted">Apruebe a las personas pendientes, asigne su rol y, a los editores, los equipos cuya ficha pueden editar.
+    La jefa de zona edita su zona y los compromisos diarios de sus CDN.</p><div class="tabla-wrap"><table class="t resp"><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Equipos que edita</th><th></th></tr></thead><tbody>
+    ${perfiles.filter((p) => p.rol !== 'sistema').map((p) => { const mis = pe.filter((x) => x.perfil_id === p.id).map((x) => x.equipo); return `<tr data-id="${p.id}">
+      <td data-et="Nombre">${esc(p.nombre)}</td><td data-et="Usuario">${esc(p.usuario)}</td>
+      <td data-et="Rol"><select class="uRol">${Object.entries(ROLES).filter(([k]) => k !== 'sistema').map(([k, t]) => `<option value="${k}" ${k === p.rol ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
+      <td data-et="Estado"><select class="uEst">${['pendiente', 'activo', 'inactivo'].map((k) => `<option ${k === p.estado ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
+      <td data-et="Equipos"><details><summary class="small">${mis.length ? esc(mis.join(', ')) : 'ninguno'}</summary>${eqs.map((e) => `<label class="small" style="display:block"><input type="checkbox" class="uEq" value="${esc(e)}" ${mis.includes(e) ? 'checked' : ''} style="width:auto"> ${esc(e)}</label>`).join('')}</details></td>
+      <td><button class="btn mini uGuardar">Guardar</button></td></tr>`; }).join('')}</tbody></table></div></div>`;
+  $('vUsuarios').querySelectorAll('.uGuardar').forEach((b) => (b.onclick = async () => {
+    const tr = b.closest('tr');
+    try {
+      ok(await sb.rpc('tc_editar_usuario', { p_id: tr.dataset.id, p_rol: tr.querySelector('.uRol').value, p_estado: tr.querySelector('.uEst').value,
+        p_equipos: [...tr.querySelectorAll('.uEq:checked')].map((c) => c.value) }));
+      toast('Usuario actualizado'); pintarUsuarios();
+    } catch (err) { toast('Error: ' + errMsg(err), 6000); }
+  }));
+}
+
+iniciar();

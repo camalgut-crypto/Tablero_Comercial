@@ -1,0 +1,15 @@
+# Configuración del proceso de carga del Tablero Comercial 4DX (sin secretos).
+# Credenciales SQL: las mismas de Loan Tape / Módulo PYME / Cosechas vs Cobro
+# (Administrador de credenciales de Windows, "modulo_garantias_sql").
+
+[servidor]
+server = 'SRV-BIJAGUA\RIESGO'   # comillas simples: la barra invertida se toma literal
+database = "INSUMOS_OPERACIONES"
+driver = "ODBC Driver 18 for SQL Server"
+servicio_credenciales = "modulo_garantias_sql"
+
+[supabase]
+url = "https://osigpjjokeecfihcyzxk.supabase.co"
+anon_key = "sb_publishable_BvyeNi_H2exf_mWMPpl7mA_gwShSQfE"
+usuario = "tablero.sistema"
+servicio_credenciales = "tablero_comercial_supabase"

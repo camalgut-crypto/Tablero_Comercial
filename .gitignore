@@ -1,0 +1,13 @@
+# Entorno y temporales
+.venv/
+__pycache__/
+worker/logs/
+# Datos: nunca se suben al repositorio (repo público). Los Excel traen datos de clientes y cédulas.
+*.xlsx
+*.xls
+*.csv
+*.pkl
+pruebas/
+.env
+# Consulta original del analista (la copia que usa el proceso está en worker/sql/)
+/*.sql

@@ -1,0 +1,271 @@
+# Tablero 4DX — Gerencia Comercial Nicaragua
+
+Especificación funcional para que Desarrollo construya el tablero.
+
+**Dueña del producto:** Mayte Riguero, Gerente Comercial Nicaragua
+**Uso principal:** reunión 4DX semanal del equipo comercial (todos los lunes, 4:30 pm) y seguimiento diario.
+
+---
+
+## 1. Objetivo
+
+Que cada líder comercial vea en un solo lugar:
+
+1. **El marcador:** cómo vamos contra la meta del mes.
+2. **Sus compromisos:** lo que se comprometió a lograr esta semana y cómo le fue con lo de la semana pasada.
+3. **Las acciones:** lo que está haciendo para mover el resultado.
+
+Se trabaja con la metodología 4DX (Las 4 Disciplinas de la Ejecución):
+
+- **MCI (meta crucialmente importante):** colocación del mes, en monto (C$) y en volumen (# de créditos).
+- **Medidas predictivas:** compromisos semanales y diarios, y acciones.
+- **Marcador visible.**
+- **Cadencia de rendición de cuentas:** la reunión semanal.
+
+---
+
+## 2. Estructura comercial
+
+| Nivel | Elementos |
+|---|---|
+| País | Total Nicaragua = CDN + 4 canales |
+| Canales | CDN (Centros de Negocio), Automotores, Call Center (Telemercadeo), Convenio, PYMES |
+| Zonas (dentro de CDN) | **Zona 1** (jefa: Rosa Treminio) y **Zona 2** (jefa: Angélica Pavón) |
+| CDN Zona 1 | Chinandega, Zumen, Masaya, León, Jinotepe, Rivas |
+| CDN Zona 2 | Ciudad Jardín, Huembes, Matagalpa, Estelí, Juigalpa |
+| Personas | Asesores y promotores asignados a un CDN o canal |
+
+Cada CDN, zona y canal es un **equipo** con su propia ficha.
+
+---
+
+## 3. Usuarios y permisos
+
+| Rol | Puede |
+|---|---|
+| **Administrador** | Todo: cargar el reporte, aprobar usuarios, asignar roles y equipos, cerrar semanas, configurar feriados. |
+| **Gerencia** | Ver todo, validar compromisos, editar cualquier ficha, ver la auditoría. |
+| **Editor (líder)** | Ver todo y editar solo la ficha de los equipos que tiene asignados: gerentes de CDN, jefas de zona, líderes de canal. |
+| **Lectura** | Solo ver. |
+
+Reglas:
+
+- Una persona nueva se registra y queda **pendiente** hasta que el administrador la aprueba.
+- La jefa de zona puede editar su zona y los compromisos diarios de sus CDN.
+- Una semana **cerrada** solo la puede modificar el administrador.
+- Si alguien cambia una ficha ya validada, la validación se quita automáticamente.
+- Siempre debe existir al menos un administrador activo.
+- **Auditoría:** todo cambio queda registrado con quién, cuándo, qué tenía antes y qué quedó. Nadie puede borrar ni editar la auditoría.
+
+---
+
+## 4. Fuente de datos: Reporte Canal General
+
+El dato de resultados sale del archivo diario **"Reporte Canal General"** (Excel, unos 12–20 MB). Hoy llega por correo y se sube a mano. Lo ideal es que Desarrollo lo conecte directo a la base de colocación.
+
+| Hoja | Para qué se usa |
+|---|---|
+| **RESUMEN** | Fecha de corte, metas del mes y totales por canal. |
+| **ZONAS** | Meta y real por zona y por CDN. |
+| **CIT** | **Colocación (fuente oficial):** cada crédito formalizado con fecha, monto, canal, CDN y promotor. |
+| **Bitacora_General** | Solicitudes y embudo (en análisis, aprobado, rechazado), medio de captación y mes anterior. |
+| **PPTO** | Meta individual por asesor: monto y # de créditos. |
+
+**Campos clave de CIT:**
+
+- `f_ultima_formalizacion` → fecha.
+- `Monto_Desembolsado` → monto.
+- `canal` → canal.
+- `campana` → CDN.
+- `Promotor` → asesor.
+- `Medio_Captacion` → medio de captación.
+- Si un crédito no trae canal ni CDN, se ubica por su `centro_costo`.
+
+**Fecha de corte:** la fecha del RESUMEN. Los datos llegan hasta un día antes.
+
+**Importante:** el tablero **no guarda datos de clientes**, solo totales por día, equipo y asesor.
+
+---
+
+## 5. Reglas de negocio
+
+### 5.1 Calendario
+
+- La semana va de **lunes a domingo**, siempre dentro del mes. La primera y la última semana pueden quedar incompletas.
+- Las semanas se nombran S1, S2… dentro de cada mes (por ejemplo, octubre 2026 – S4).
+- **Días hábiles:** de lunes a viernes vale 1, el sábado vale 0.5, y el domingo y los feriados valen 0.
+- Los feriados los configura el administrador.
+
+### 5.2 Metas y avance esperado
+
+| Cálculo | Fórmula |
+|---|---|
+| Meta semanal | meta del mes ÷ días hábiles del mes × días hábiles de la semana |
+| % esperado a la fecha | días hábiles transcurridos ÷ días hábiles del mes |
+| Debería llevar a la fecha | meta del mes × % esperado (en C$ y en #) |
+| % cumplimiento del mes | real ÷ meta del mes |
+| % cumplimiento a la fecha | real ÷ lo que debería llevar a la fecha |
+| % formalización | formalizados ÷ aprobados |
+
+Los aprobados incluyen los aprobados sin formalizar, los formalizados y los TUD.
+
+### 5.3 Semáforo
+
+El semáforo es solo color con el %, sin palabras tipo "ganando" o "perdiendo".
+
+| Color | Cuándo |
+|---|---|
+| 🟢 Verde | El cumplimiento está igual o por encima de lo esperado a la fecha. |
+| 🟡 Amarillo | Está hasta 6 puntos por debajo de lo esperado. |
+| 🔴 Rojo | Está más de 6 puntos por debajo. |
+
+### 5.4 Cambio de semana
+
+Si el reporte cierra una semana (sus datos llegan hasta el sábado o el domingo), el tablero debe **abrir automáticamente la semana siguiente** para que el lunes el equipo cargue sus compromisos nuevos. A la vez, debe seguir mostrando cómo cerró la semana anterior.
+
+---
+
+## 6. Compromisos
+
+### 6.1 Compromiso semanal (por equipo)
+
+Cada líder escribe en su ficha, cada semana:
+
+- el compromiso en **monto (C$)** y en **# de créditos**;
+- hasta **3 hallazgos**: qué vio y qué está frenando el resultado.
+
+Cómo se consolida:
+
+| Equipo | De dónde sale el compromiso |
+|---|---|
+| CDN | Lo escribe el gerente del CDN. |
+| Zona 1 y Zona 2 | **Lo escribe la jefa de zona en su ficha.** Abajo, como control, se muestra cuánto suman los compromisos de sus CDN. |
+| CDN global | Zona 1 + Zona 2. |
+| Total Nicaragua | Zonas + Automotores + Call Center + Convenio + PYMES. |
+
+Gerencia puede **validar** cada compromiso.
+
+**Cumplimiento de la semana anterior:** para cada equipo, el compromiso que hizo, lo que logró, el % de cumplimiento del compromiso y el % de cumplimiento de la meta semanal.
+
+### 6.2 Compromiso del día
+
+- Cada líder registra lo que se compromete a formalizar **cada día**, en C$, # de créditos y un comentario.
+- Las zonas, el CDN global y el total se calculan como suma de sus equipos.
+- Un día que ya pasó solo lo puede corregir Gerencia o el administrador (hora de Managua).
+- Debe mostrarse el **avance del día y de la semana**: compromiso contra real, quién cumplió y quién no.
+- Para el % agregado, solo se cuentan los equipos que sí se comprometieron. Si faltan equipos por comprometerse, se muestra "incompleto · n de m".
+
+### 6.3 Acciones
+
+Cada equipo registra sus acciones con estos campos:
+
+- texto de la acción;
+- responsable;
+- **fecha de inicio** y **fecha de fin**;
+- estado: pendiente, en curso, hecha o no se hizo;
+- **meta** y **real** de la acción;
+- comentario.
+
+Además:
+
+- Se deben marcar las acciones vencidas o por vencer.
+- En el marcador principal solo aparecen las **3 acciones principales** de cada tarjeta.
+
+### 6.4 Salidas de personal
+
+Cuando alguien sale durante el mes:
+
+- Se marca la salida con fecha y motivo.
+- La persona deja de aparecer en el equipo activo.
+- **No se pierde su historial:** lo que colocó sigue sumando al equipo y al mes.
+
+---
+
+## 7. Pantallas
+
+### 7.1 Marcador ejecutivo (pantalla principal, "4DX by the book")
+
+Debe ser **compacta y entendible en 10 segundos**, también desde el celular.
+
+**Bloque MCI (Nicaragua):**
+
+- Colocación real contra meta del mes, en C$ y en #.
+- Debería llevar a la fecha, en % y en monto pequeño debajo.
+- Semáforo con %, tanto del mes como a la fecha.
+
+**Suma de compromisos de la semana:** el total de todos los equipos.
+
+**6 tarjetas:** Zona 1, Zona 2, Automotores, Call Center, PYMES y Convenio. Cada una muestra:
+
+- el real contra la meta del mes (C$ y #) y su semáforo;
+- lo que debería llevar a la fecha (% y monto);
+- el **compromiso de la semana**, destacado;
+- el cumplimiento de la semana anterior en una línea compacta, con el detalle en un desplegable;
+- las **3 acciones principales**, con su meta y su real.
+
+Lo que **no** va en el marcador:
+
+- % de formalización (eso es de detalle);
+- hallazgos;
+- acciones o hallazgos de los CDN individuales (esos viven dentro de la ficha de su zona).
+
+El detalle completo va en un desplegable al final.
+
+### 7.2 Ficha por equipo (CDN, zona o canal)
+
+- Real contra meta, semáforo y lo que debería llevar.
+- Compromiso semanal, hallazgos y validación.
+- Compromiso diario y su avance.
+- **Embudo:** solicitudes, en análisis, aprobados, rechazados, formalizados y % de formalización.
+- **Medios de captación:** solicitudes, formalizados, monto y % de conversión por medio, con un filtro por medio.
+- Acciones.
+- Personas del equipo con sus números (ver 7.3).
+- **Ficha de zona:** se expande para ver el detalle de cada uno de sus CDN, el compromiso diario consolidado y los hallazgos de sus CDN.
+
+### 7.3 Números del equipo (por asesor)
+
+Para cada asesor:
+
+- colocación en C$ y # de créditos;
+- meta del mes (de PPTO);
+- **% cumplimiento de la meta del mes** y **% cumplimiento de la meta a la fecha**, en C$ y en #;
+- lo que debería llevar a la fecha;
+- frecuencia de colocación (en cuántos días colocó);
+- ranking.
+
+### 7.4 Tendencias
+
+- Mejores días y mejores semanas del mes, con su monto.
+- Evolución semana a semana: real contra meta y contra compromiso.
+- Comparación con el mes anterior al mismo corte de días hábiles.
+- Histórico de meses cerrados.
+
+### 7.5 Otras pantallas
+
+- **Guía de la reunión:** el orden de la reunión 4DX y lo que falta (qué equipos no han cargado su compromiso).
+- **Pendientes:** chips por equipo que muestran quién falta de cargar.
+- **Foto:** botón para descargar una imagen del marcador y compartirla por WhatsApp.
+- **Cargar reporte** (solo el administrador), **Usuarios**, **Configuración** (feriados, respaldo) y **Auditoría**.
+
+---
+
+## 8. Requisitos no funcionales
+
+- **Funcionar bien en el celular:** la mayoría de líderes lo ve ahí. Las tablas se convierten en tarjetas y los encabezados quedan fijos al hacer scroll.
+- **Tiempo real:** si un líder guarda su compromiso, los demás lo ven sin recargar.
+- **Identidad visual Instacredit:** colores, logo y la mascota Prestamito. Modo claro y oscuro.
+- **Seguridad:**
+  - inicio de sesión con la cuenta corporativa (ideal);
+  - permisos por rol y por equipo;
+  - auditoría inmutable;
+  - respaldos automáticos.
+- **Rendimiento:** procesar el reporte de unos 20 MB en segundos.
+
+---
+
+## 9. Mejoras deseadas a futuro
+
+1. **Carga automática** del reporte, sin subirlo a mano, o conexión directa a la base de colocación.
+2. Inicio de sesión con la cuenta corporativa (Microsoft).
+3. Notificación a los líderes que no han cargado su compromiso antes de la reunión.
+4. Mejor registro del medio de captación: hoy cerca del 80% de las solicitudes no lo traen.
