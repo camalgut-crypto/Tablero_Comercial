@@ -615,11 +615,25 @@ async function leerPpto(e) {
   const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
   const hoja = wb.Sheets['PPTO'] || wb.Sheets[wb.SheetNames.find((n) => norm(n) === 'PPTO')];
   if (!hoja) return ($('ppPrev').innerHTML = '<p class="error-txt">El archivo no tiene la hoja PPTO.</p>');
-  const filas = XLSX.utils.sheet_to_json(hoja, { defval: null }).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [norm(k), v])));
+  // Solo la tabla de la izquierda (FECHA … Q CREDITOS): a la derecha la hoja trae tablas auxiliares con
+  // columnas del mismo nombre (Nombre, CANAL) que no deben mezclarse. Se lee hasta la primera columna sin
+  // encabezado y hasta la primera fila sin nombre.
+  const matriz = XLSX.utils.sheet_to_json(hoja, { header: 1, defval: null, raw: true });
+  const enc = matriz[0] || [];
+  let finCol = enc.findIndex((h) => h == null || String(h).trim() === '');
+  if (finCol < 0) finCol = enc.length;
+  const col = {};
+  enc.slice(0, finCol).forEach((h, i) => { const k = norm(h); if (!(k in col)) col[k] = i; });
+  const faltan = ['CEDULA', 'NOMBRE', 'OFICINA', 'METAGENERAL', 'QCREDITOS'].filter((k) => !(k in col));
+  if (faltan.length) return ($('ppPrev').innerHTML = `<p class="error-txt">Faltan columnas en la hoja PPTO: ${faltan.join(', ')}</p>`);
+  const filas = [];
+  for (const fila of matriz.slice(1)) {
+    if (fila[col.NOMBRE] == null || String(fila[col.NOMBRE]).trim() === '') break;
+    filas.push(Object.fromEntries(Object.entries(col).map(([k, i]) => [k, fila[i]])));
+  }
   const rows = [], errores = [];
   let mes = null;
   for (const r of filas) {
-    if (!r.NOMBRE) continue;
     const equipo = equipoDe(r.OFICINA) || equipoDe(r.CANAL);
     if (!equipo) { errores.push(`${r.NOMBRE}: oficina "${r.OFICINA}" no reconocida`); continue; }
     const f = r.FECHA instanceof Date ? r.FECHA : null;
