@@ -15,7 +15,8 @@ const ZONAS = {
 const CDNS = [...ZONAS['Zona 1'], ...ZONAS['Zona 2']];
 const CANALES = ['Automotores', 'Call Center', 'Convenio', 'PYMES'];
 const TOTAL = 'Total Nicaragua', CDN = 'CDN', CORP = 'Corporativo', SIN = 'Sin asignar';
-const TARJETAS = ['Zona 1', 'Zona 2', 'Automotores', 'Call Center', 'PYMES', 'Convenio'];
+// Marcador: una sola tarjeta CDN (se abre en Zona 1, Zona 2 y Corporativo) + los 4 canales
+const TARJETAS = [CDN, 'Automotores', 'Call Center', 'PYMES', 'Convenio'];
 const ROLES = { admin: 'Administrador', gerencia: 'Gerencia', editor: 'Editor', lectura: 'Lectura', sistema: 'Sistema' };
 const UMBRAL = 6; // puntos por debajo de lo esperado para pasar de amarillo a rojo
 
@@ -45,6 +46,8 @@ function semaforo(cumpl, esperado) {
   const b = (cumpl - esperado) * 100;
   return b >= 0 ? 'verde' : b >= -UMBRAL ? 'amarillo' : 'rojo';
 }
+// "A la fecha" = real ÷ debería llevar; se pinta con el mismo color del mes (la regla de 6 puntos es sobre el % del mes)
+const semF = (x) => `<span class="sem ${semaforo(x.cumpl, S.M.esperado)}" title="Real ÷ lo que debería llevar a la fecha">${fP(x.cumplFecha)}</span>`;
 const sem = (cumpl, esperado, txt) => `<span class="sem ${semaforo(cumpl, esperado)}" title="Esperado a la fecha: ${fP(esperado)}">${txt ?? fP(cumpl)}</span>`;
 
 function toast(msg, ms = 2600) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(() => (t.hidden = true), ms); }
@@ -227,6 +230,16 @@ function modelo(D) {
 }
 
 const compromiso = (eq, semana) => S.D.comp.find((c) => c.equipo === eq && c.semana === semana);
+const corpSinAsignar = () => !S.D.asignaciones.some((a) => a.equipo === CORP);
+const subCdn = () => ['Zona 1', 'Zona 2', ...(corpSinAsignar() ? [CORP] : [])];
+// Compromiso semanal de un equipo; el de CDN es la suma de lo que escriben las jefas de zona (+ Corporativo sin asignar)
+function compromisoDe(eq, semana) {
+  if (eq !== CDN) return compromiso(eq, semana);
+  const eqs = subCdn();
+  let monto = 0, creditos = 0, n = 0;
+  for (const e of eqs) { const c = compromiso(e, semana); if (c && c.monto != null) { monto += +c.monto; creditos += +(c.creditos || 0); n++; } }
+  return n ? { monto, creditos, suma: true, n, de: eqs.length } : null;
+}
 // Suma de compromisos de la semana (Total = zonas + canales; Corporativo solo si no está asignado)
 function sumaCompromisos(semana) {
   const eqs = ['Zona 1', 'Zona 2', ...CANALES];
@@ -246,7 +259,7 @@ function semanaAnterior(eq) {
   const M = S.M, s = M.semAnt;
   if (s < 1) return null;
   const x = M.U[eq].sem[s] || { meta: 0, real: 0, creditos: 0 };
-  const c = compromiso(eq, s);
+  const c = compromisoDe(eq, s);
   return { semana: s, meta: x.meta, real: x.real, creditos: x.creditos, comp: c?.monto != null ? +c.monto : null,
     compN: c?.creditos ?? null, cumplComp: c?.monto ? x.real / c.monto : null, cumplMeta: x.meta ? x.real / x.meta : null };
 }
@@ -287,13 +300,13 @@ function pintarMarcador() {
       <div class="et">MCI · Colocación ${nombreMes(S.D.mes)}</div>
       <div class="cifra">${fM(T.real)} <small>de ${fM(T.meta)}</small></div>
       ${medidor(T.real, T.meta, T.deberia)}
-      <div class="fila">${sem(T.cumpl, M.esperado)} <span class="sub">del mes · a la fecha ${sem(T.cumplFecha, 1, fP(T.cumplFecha))}</span></div>
-      <div class="sub" style="margin-top:6px">${fN(T.creditos)} créditos de ${fN(T.metaN) || '—'} · ${T.metaN ? sem(T.cumplN, M.esperado) : ''}</div>
+      <div class="fila">${sem(T.cumpl, M.esperado)} <span class="sub">del mes · a la fecha ${semF(T)}</span></div>
+      <div class="sub" style="margin-top:6px">${fN(T.creditos)} créditos de ${T.metaN ? fN(T.metaN) + ' · ' + sem(T.cumplN, M.esperado) : '—'}</div>
     </div>
     <div>
       <div class="et">Debería llevar a la fecha</div>
       <div class="cifra">${fP(M.esperado, 0)}</div>
-      <div class="sub">${fM(T.deberia)} · ${fN(T.deberiaN)} créditos</div>
+      <div class="sub">${fM(T.deberia)}${T.metaN ? ' · ' + fN(T.deberiaN) + ' créditos' : ''}</div>
       <div class="sub">${M.dhTrans} de ${M.dhMes} días hábiles · falta ${fM(T.falta)}</div>
     </div>
     <div class="compromiso">
@@ -304,32 +317,39 @@ function pintarMarcador() {
     </div>
   </div><div class="tarjetas">`;
   for (const eq of TARJETAS) h += tarjeta(eq);
-  if (!S.D.asignaciones.some((a) => a.equipo === CORP) && M.U[CORP].meta) h += tarjeta(CORP, true);
   h += `</div>`;
   h += `<details class="caja" style="margin-top:14px"><summary><b>Detalle completo por equipo</b></summary>${tablaResumen(Object.keys(M.U))}</details>`;
   $('vMarcador').innerHTML = h;
-  $('vMarcador').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = () => { S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar(); }));
+  $('vMarcador').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar(); }));
 }
 
 function tarjeta(eq, sinAsignar) {
-  const M = S.M, x = M.U[eq], c = compromiso(eq, M.semAct), sa = semanaAnterior(eq);
+  const M = S.M, x = M.U[eq], c = compromisoDe(eq, M.semAct), sa = semanaAnterior(eq);
   const acc = accionesDe(eq, 3);
   return `<div class="tarjeta">
     <div class="cab"><h3 data-ficha="${esc(eq)}">${esc(eq)}${sinAsignar ? ' <span class="etq warn">sin asignar</span>' : ''}</h3>${sem(x.cumpl, M.esperado)}</div>
     <div class="real">${fM(x.real)} <small>de ${fM(x.meta)}</small></div>
     ${medidor(x.real, x.meta, x.deberia)}
     <div class="linea"><span>${fN(x.creditos)} de ${x.metaN ? fN(x.metaN) : '—'} créditos</span>${x.metaN ? sem(x.cumplN, M.esperado) : ''}</div>
-    <div class="linea muted"><span>Debería llevar ${fP(M.esperado, 0)} · ${fM(x.deberia)}</span><span>a la fecha ${sem(x.cumplFecha, 1)}</span></div>
+    <div class="linea muted"><span>Debería llevar ${fP(M.esperado, 0)} · ${fM(x.deberia)}</span><span>a la fecha ${semF(x)}</span></div>
     <div class="comp ${c?.monto != null ? '' : 'vacio'}">
       <div class="small"><b>Compromiso S${M.semAct}</b>${c?.validado ? ' <span class="etq ok">validado</span>' : ''}</div>
-      ${c?.monto != null ? `<div class="cifra">${fC(c.monto)}</div><div class="small">${fN(c.creditos)} créditos</div>` : '<div class="small">Sin compromiso cargado</div>'}
+      ${c?.monto != null ? `<div class="cifra">${fC(c.monto)}</div><div class="small">${fN(c.creditos)} créditos${c.suma ? ` · suma de zonas${c.n < c.de ? ` <span class="etq warn">incompleto · ${c.n} de ${c.de}</span>` : ''}` : ''}</div>` : '<div class="small">Sin compromiso cargado</div>'}
     </div>
+    ${eq === CDN ? `<details class="sub-cdn"><summary><b>Ver ${subCdn().join(', ').replace(/, ([^,]*)$/, ' y $1')}</b></summary><div class="minis">${subCdn().map((e) => miniTarjeta(e, e === CORP)).join('')}</div></details>` : ''}
     ${sa ? `<details><summary>S${sa.semana}: ${sa.comp != null ? `compromiso ${fM(sa.comp)} · logró ${fM(sa.real)} · ${fP(sa.cumplComp, 0)}` : `logró ${fM(sa.real)} · sin compromiso`}</summary>
       <div class="small">Meta semanal ${fC(sa.meta)} · cumplimiento de la meta ${fP(sa.cumplMeta)}<br>Créditos: ${fN(sa.creditos)}${sa.compN != null ? ' de ' + fN(sa.compN) + ' comprometidos' : ''}</div></details>` : ''}
     <div><div class="small"><b>Acciones principales</b></div>
       ${acc.length ? `<ol>${acc.map((a) => `<li>${esc(a.texto)} ${a.meta != null ? `<span class="muted">· meta ${fN(a.meta)} · real ${fN(a.real)}</span>` : ''} ${etqVenc(a.venc)}</li>`).join('')}</ol>` : '<div class="small muted">Sin acciones registradas</div>'}
     </div>
   </div>`;
+}
+
+function miniTarjeta(eq, sinAsignar) {
+  const M = S.M, x = M.U[eq], c = compromiso(eq, M.semAct);
+  return `<div class="mini"><div class="cab"><a href="#" data-ficha="${esc(eq)}"><b>${esc(eq)}</b></a>${sinAsignar ? ' <span class="etq warn">sin asignar</span>' : ''}${sem(x.cumpl, M.esperado)}</div>
+    <div><b>${fM(x.real)}</b> <span class="muted small">de ${fM(x.meta)} · a la fecha ${semF(x)}</span></div>${medidor(x.real, x.meta, x.deberia)}
+    <div class="small">${fN(x.creditos)} de ${x.metaN ? fN(x.metaN) : '—'} créditos · compromiso S${M.semAct}: ${c?.monto != null ? fC(c.monto) : 'sin cargar'}</div></div>`;
 }
 
 function tablaResumen(eqs) {
@@ -356,12 +376,13 @@ function pintarFicha() {
     <span class="muted small">${puedeEditar(eq) ? 'Puede editar esta ficha' : 'Solo lectura'}</span></div>
     <div class="kpis">
       <div class="kpi"><div class="et">Real del mes</div><div class="cifra">${fM(x.real)}</div><div class="small">de ${fC(x.meta)} · ${sem(x.cumpl, M.esperado)}</div></div>
-      <div class="kpi"><div class="et">Debería llevar (${fP(M.esperado, 0)})</div><div class="cifra">${fM(x.deberia)}</div><div class="small">a la fecha ${sem(x.cumplFecha, 1)}</div></div>
+      <div class="kpi"><div class="et">Debería llevar (${fP(M.esperado, 0)})</div><div class="cifra">${fM(x.deberia)}</div><div class="small">a la fecha ${semF(x)}</div></div>
       <div class="kpi"><div class="et">Créditos</div><div class="cifra">${fN(x.creditos)}</div><div class="small">de ${x.metaN ? fN(x.metaN) : '—'} · debería ${fN(x.deberiaN)}</div></div>
       <div class="kpi"><div class="et">Falta para la meta</div><div class="cifra">${fM(x.falta)}</div><div class="small">${fC(x.pendDiario)} por día hábil</div></div>
       <div class="kpi"><div class="et">Ticket promedio</div><div class="cifra">${fC(x.ticket)}</div></div>
     </div>
     <div class="dos"><div>${cajaCompromiso(eq)}</div><div>${cajaSemanas(eq)}</div></div>
+    ${cajaDia(eq)}
     ${eq.startsWith('Zona') ? `<div class="caja"><h3>CDN de ${esc(eq)}</h3>${tablaResumen(Object.keys(M.U).filter((e) => (CDNS.includes(e) || e === CORP) && zonaDe(e) === eq))}${hallazgosCdn(eq)}</div>` : ''}
     ${[TOTAL, CDN].includes(eq) ? `<div class="caja"><h3>Equipos</h3>${tablaResumen(Object.keys(M.U).filter((e) => e !== eq))}</div>` : ''}
     <div class="dos"><div>${cajaEmbudo(eq)}</div><div>${cajaMedios(eq)}</div></div>
@@ -370,7 +391,7 @@ function pintarFicha() {
   $('vFicha').innerHTML = h;
   $('selFicha').onchange = (e) => { S.ficha = e.target.value; pintar(); };
   $('vFicha').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; pintar(); }));
-  conectarCompromiso(eq); conectarAcciones(eq);
+  conectarCompromiso(eq); conectarAcciones(eq); conectarDia();
   const sm = $('selMedio'); if (sm) sm.onchange = (e) => { S.medio = e.target.value; pintar(); };
 }
 
@@ -387,6 +408,15 @@ const baseDe = (eq) => {
 };
 
 function cajaCompromiso(eq) {
+  if (eq === CDN || eq === TOTAL) {
+    const M = S.M, s = M.semanas[M.semAct], t = eq === CDN ? compromisoDe(CDN, M.semAct) : sumaCompromisos(M.semAct);
+    const de = eq === CDN ? subCdn() : ['Zona 1', 'Zona 2', ...CANALES, ...(corpSinAsignar() ? [CORP] : [])];
+    return `<div class="caja"><h3>Compromiso semana S${M.semAct} <span class="muted small">${s ? fFecha(s.desde) + ' al ' + fFecha(s.hasta) : ''}</span></h3>
+      <p class="small muted">Meta de la semana: ${fC(M.U[eq].sem[M.semAct]?.meta || 0)}. Este compromiso es la suma de: ${de.join(', ')}.</p>
+      <div class="kpi"><div class="et">Suma de compromisos</div><div class="cifra">${t?.monto ? fC(t.monto) : '—'}</div>
+      <div class="small">${t?.monto ? fN(t.creditos) + ' créditos' : ''} ${t && t.n < t.de ? `<span class="etq warn">incompleto · ${t.n} de ${t.de}</span>` : ''}</div></div>
+      <ul class="small">${de.map((e) => { const c = compromiso(e, M.semAct); return `<li>${esc(e)}: ${c?.monto != null ? fC(c.monto) + ' · ' + fN(c.creditos) + ' créditos' + (c.validado ? ' ✓' : '') : '<span class="muted">sin cargar</span>'}</li>`; }).join('')}</ul></div>`;
+  }
   const M = S.M, c = compromiso(eq, M.semAct) || {}, ed = puedeEditar(eq) && !M.mesCerrado;
   const s = M.semanas[M.semAct], metaSem = M.U[eq].sem[M.semAct]?.meta || 0;
   const control = eq in ZONAS ? sumaCdnDeZona(eq, M.semAct) : null;
@@ -429,10 +459,80 @@ function conectarCompromiso(eq) {
   };
 }
 
+// ------------------------------------------------------------------ compromiso del día
+// Equipos que cargan compromiso diario dentro de una unidad (CDN, Corporativo sin CDN asignado, canales)
+function hojas(eq) {
+  const corpEnCdn = CDNS.includes(S.D.asignaciones.find((a) => a.equipo === CORP)?.destino);
+  const todas = [...CDNS, ...(corpEnCdn ? [] : [CORP]), ...CANALES];
+  if (todas.includes(eq)) return [eq];
+  if (eq === TOTAL) return todas;
+  if (eq === CDN) return todas.filter((e) => !CANALES.includes(e));
+  if (eq in ZONAS) return todas.filter((e) => !CANALES.includes(e) && zonaDe(e) === eq);
+  return [eq];
+}
+
+function cajaDia(eq) {
+  const M = S.M, hoy = hoyManagua();
+  const habiles = M.cal.filter((c) => c.peso > 0).map((c) => c.fecha);
+  if (!S.dia || !habiles.includes(S.dia)) S.dia = habiles.find((f) => f >= hoy) || habiles[habiles.length - 1];
+  const semana = M.semDe[S.dia];
+  const diasSem = M.cal.filter((c) => c.semana === semana && c.peso > 0).map((c) => c.fecha);
+  const eqs = hojas(eq), pasado = S.dia < hoy;
+  const cd = (f, e) => S.D.compDia.find((r) => r.fecha === f && r.equipo === e);
+  const realDia = (f, e) => (f <= M.hasta ? M.U[e]?.dias[f] || { real: 0, creditos: 0 } : null);
+  const filas = eqs.map((e) => {
+    const c = cd(S.dia, e) || {}, r = realDia(S.dia, e), ed = puedeEditarDia(e) && (!pasado || esGerencia());
+    const est = c.monto == null ? '<span class="etq">sin compromiso</span>'
+      : !r ? '<span class="etq">pendiente</span>'
+      : r.real >= +c.monto ? '<span class="etq ok">✓ cumplió</span>' : '<span class="etq bad">✗ no cumplió</span>';
+    let cs = 0, rs = 0, n = 0; // avance de la semana: días ya con datos que tienen compromiso
+    for (const f of diasSem) { const k = cd(f, e), rr = realDia(f, e); if (k && k.monto != null && rr) { cs += +k.monto; rs += rr.real; n++; } }
+    return `<tr data-eq="${esc(e)}"><td data-et="Equipo">${eqs.length > 1 ? `<a href="#" data-ficha="${esc(e)}">${esc(e)}</a>` : esc(e)}</td>
+      <td data-et="Compromiso C$"><input class="dM" type="number" min="0" step="100" value="${c.monto ?? ''}" ${ed ? '' : 'disabled'} style="min-width:110px"></td>
+      <td data-et="# créditos"><input class="dN" type="number" min="0" step="1" value="${c.creditos ?? ''}" ${ed ? '' : 'disabled'} style="min-width:64px"></td>
+      <td data-et="Comentario"><input class="dC" maxlength="200" value="${esc(c.comentario)}" ${ed ? '' : 'disabled'} style="min-width:160px"></td>
+      <td class="num" data-et="Real del día">${r ? fC(r.real) + ' · ' + fN(r.creditos) : '—'}</td><td data-et="Estado">${est}</td>
+      <td class="num" data-et="Semana">${n ? `${fM(rs)} de ${fM(cs)} · ${fP(rs / cs, 0)}` : '—'}</td>
+      <td>${ed ? '<button type="button" class="btn mini dG">Guardar</button>' : ''}</td></tr>`;
+  }).join('');
+  let total = '';
+  if (eqs.length > 1) {
+    const comp = eqs.map((e) => [e, cd(S.dia, e)]).filter(([, c]) => c && c.monto != null);
+    const sc = comp.reduce((t, [, c]) => t + +c.monto, 0);
+    const rc = comp.reduce((t, [e]) => t + (realDia(S.dia, e)?.real || 0), 0);
+    const cumplieron = comp.filter(([e, c]) => { const r = realDia(S.dia, e); return r && r.real >= +c.monto; }).length;
+    total = `<p class="small"><b>Total del día:</b> compromiso ${fC(sc)}${S.dia <= M.hasta && comp.length ? ` · real de los que se comprometieron ${fC(rc)} · ${fP(sc ? rc / sc : null, 0)} · cumplieron ${cumplieron} de ${comp.length}` : ''}
+      ${comp.length < eqs.length ? ` <span class="etq warn">incompleto · ${comp.length} de ${eqs.length}</span>` : ''}</p>`;
+  }
+  const nd = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+  const ant = M.cal.filter((c) => c.semana === semana - 1 && c.peso > 0).map((c) => c.fecha).pop();
+  const sig = M.cal.filter((c) => c.semana === semana + 1 && c.peso > 0).map((c) => c.fecha)[0];
+  return `<div class="caja"><h3>Compromiso del día · S${semana}</h3>
+    <div class="fila" style="margin-bottom:8px">${ant ? `<button type="button" class="btn lin mini" data-dia="${ant}">◀ S${semana - 1}</button>` : ''}
+      ${diasSem.map((f) => `<button type="button" class="btn ${f === S.dia ? '' : 'lin'} mini" data-dia="${f}">${nd[dia(f)]} ${f.slice(8)}${f === hoy ? ' · hoy' : ''}</button>`).join('')}
+      ${sig ? `<button type="button" class="btn lin mini" data-dia="${sig}">S${semana + 1} ▶</button>` : ''}</div>
+    <p class="small muted">${fFecha(S.dia)} · ${S.dia > M.hasta ? 'todavía sin datos de colocación para este día' : 'real del día según la última carga'}${pasado && !esGerencia() ? ' · día pasado: solo Gerencia puede corregirlo' : ''}.
+      ${eqs.length > 1 ? 'El % agregado solo cuenta a los equipos que se comprometieron.' : ''}</p>
+    <div class="tabla-wrap"><table class="t resp"><thead><tr><th>Equipo</th><th>Compromiso C$</th><th>#</th><th>Comentario</th><th class="num">Real del día</th><th>Estado</th>
+    <th class="num">Semana: real de lo comprometido</th><th></th></tr></thead><tbody>${filas}</tbody></table></div>${total}</div>`;
+}
+
+function conectarDia() {
+  $('vFicha').querySelectorAll('[data-dia]').forEach((b) => (b.onclick = () => { S.dia = b.dataset.dia; pintar(); }));
+  $('vFicha').querySelectorAll('.dG').forEach((b) => (b.onclick = async () => {
+    const tr = b.closest('tr'), v = (c) => tr.querySelector(c).value;
+    try {
+      ok(await sb.from('tc_compromisos_dia').upsert({ fecha: S.dia, equipo: tr.dataset.eq, monto: v('.dM') === '' ? null : +v('.dM'),
+        creditos: v('.dN') === '' ? null : +v('.dN'), comentario: v('.dC').trim() || null }));
+      toast('Compromiso del día guardado'); await cargar();
+    } catch (err) { toast('No se guardó: ' + errMsg(err), 5000); }
+  }));
+}
+
 function cajaSemanas(eq) {
   const M = S.M, x = M.U[eq];
   const filas = Object.values(M.semanas).map((s) => {
-    const r = x.sem[s.semana] || { meta: 0, real: 0, creditos: 0 }, c = compromiso(eq, s.semana);
+    const r = x.sem[s.semana] || { meta: 0, real: 0, creditos: 0 }, c = compromisoDe(eq, s.semana);
     const futura = s.desde > M.hasta;
     return `<tr><td data-et="Semana"><b>S${s.semana}</b> <span class="muted small">${fFecha(s.desde).slice(0, 5)}–${fFecha(s.hasta).slice(0, 5)}</span></td>
       <td class="num" data-et="Meta">${fC(r.meta)}</td><td class="num" data-et="Compromiso">${c?.monto != null ? fC(c.monto) : '—'}</td>

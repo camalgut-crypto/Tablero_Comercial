@@ -144,3 +144,11 @@ table.t tr.salio td { color: var(--gris); font-style: italic; }
 .form-grid .ancho2 { grid-column: 1 / -1; }
 .etq { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: var(--suave); color: var(--gris); }
 .etq.ok { background: var(--ok-bg); color: var(--ok); } .etq.bad { background: var(--bad-bg); color: var(--bad); } .etq.warn { background: var(--warn-bg); color: var(--warn); }
+
+/* Tarjeta CDN: desplegable con Zona 1, Zona 2 y Corporativo */
+.sub-cdn summary { cursor: pointer; font-size: 13px; color: var(--verde); padding: 4px 0; }
+.minis { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.mini { border: 1px solid var(--borde); border-radius: 10px; padding: 8px 10px; background: var(--suave); }
+.mini .cab { display: flex; gap: 6px; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.mini .cab a { color: var(--texto); text-decoration: none; margin-right: auto; }
+.mini .medidor { height: 7px; margin: 5px 0 3px; }
