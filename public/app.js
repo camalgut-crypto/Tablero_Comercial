@@ -539,14 +539,16 @@ function cajaAsesores(eq) {
     const a = (A[r.nit] ||= { nit: r.nit, nombre: r.promotor, equipo: M.destino(r.equipo), meta: 0, metaN: 0, real: 0, creditos: 0, dias: new Set() });
     a.real += +r.real; a.creditos += +r.creditos; if (+r.real > 0) a.dias.add(r.fecha);
   }
-  const l = Object.values(A).sort((a, b) => b.real - a.real);
-  l.forEach((a, i) => (a.rank = i + 1));
+  // Sin cédula en el PPTO ("PEDIR NIT") = ya no está; su meta sigue sumando al equipo
+  for (const a of Object.values(A)) a.fuera = a.nit.startsWith('SIN NIT');
+  const l = Object.values(A).sort((a, b) => a.fuera - b.fuera || b.real - a.real);
+  l.filter((a) => !a.fuera).forEach((a, i) => (a.rank = i + 1));
   const e = M.esperado;
-  return `<div class="caja"><h3>Números del equipo (${l.length} asesores)</h3><div class="tabla-wrap"><table class="t resp"><thead><tr>
+  return `<div class="caja"><h3>Números del equipo (${l.filter((a) => !a.fuera).length} asesores)</h3><div class="tabla-wrap"><table class="t resp"><thead><tr>
     <th>#</th><th>Asesor</th>${eq in ZONAS || [TOTAL, CDN].includes(eq) ? '<th>Equipo</th>' : ''}<th class="num">Colocación</th><th class="num">Meta</th><th class="num">% mes</th><th class="num">% a la fecha</th>
     <th class="num">Debería llevar</th><th class="num">Créditos</th><th class="num">Meta #</th><th class="num">% # mes</th><th class="num">% # a la fecha</th><th class="num">Días que colocó</th></tr></thead><tbody>
-    ${l.map((a) => { const s = salidas[a.nit]; return `<tr class="${s ? 'salio' : ''}"><td data-et="Ranking">${a.rank}</td>
-      <td data-et="Asesor">${esc(a.nombre)}${s ? ` <span class="etq">salió ${fFecha(s.fecha_salida)}</span>` : ''}</td>
+    ${l.map((a) => { const s = salidas[a.nit]; return `<tr class="${s || a.fuera ? 'salio' : ''}"><td data-et="Ranking">${a.rank ?? '—'}</td>
+      <td data-et="Asesor">${esc(a.nombre)}${s ? ` <span class="etq">salió ${fFecha(s.fecha_salida)}</span>` : a.fuera ? ' <span class="etq">ya no está</span>' : ''}</td>
       ${eq in ZONAS || [TOTAL, CDN].includes(eq) ? `<td data-et="Equipo">${esc(a.equipo)}</td>` : ''}
       <td class="num" data-et="Colocación">${fC(a.real)}</td><td class="num" data-et="Meta">${a.meta ? fC(a.meta) : '—'}</td>
       <td class="num" data-et="% mes">${a.meta ? sem(a.real / a.meta, e) : '—'}</td><td class="num" data-et="% a la fecha">${a.meta ? fP(a.real / (a.meta * e)) : '—'}</td>
@@ -648,7 +650,7 @@ async function leerPpto(e) {
   const porEq = {};
   for (const r of unicos) { const x = (porEq[r.equipo] ||= { n: 0, monto: 0, cred: 0 }); x.n++; x.monto += r.meta_monto; x.cred += r.meta_creditos; }
   const metaSql = (eq) => S.D.diario.filter((d) => d.equipo === eq).reduce((s, d) => s + +d.meta, 0);
-  $('ppPrev').innerHTML = `<p class="small">Mes del archivo: <b>${nombreMes(mes)}</b> · ${unicos.length} asesores${unicos.some((r) => r.nit.startsWith('SIN NIT')) ? ` · <span class="etq warn">${unicos.filter((r) => r.nit.startsWith('SIN NIT')).length} sin cédula ("PEDIR NIT")</span>` : ''}</p>
+  $('ppPrev').innerHTML = `<p class="small">Mes del archivo: <b>${nombreMes(mes)}</b> · ${unicos.length} asesores${unicos.some((r) => r.nit.startsWith('SIN NIT')) ? ` · ${unicos.filter((r) => r.nit.startsWith('SIN NIT')).length} sin cédula (ya no están: su meta sigue sumando al equipo)` : ''}</p>
     ${errores.length ? `<p class="error-txt small">${errores.map(esc).join('<br>')}</p>` : ''}
     <div class="tabla-wrap"><table class="t"><thead><tr><th>Equipo</th><th class="num">Asesores</th><th class="num">Meta PPTO</th><th class="num">Meta del sistema</th><th class="num">Meta #</th></tr></thead><tbody>
     ${Object.entries(porEq).map(([eq, x]) => `<tr><td>${esc(eq)}</td><td class="num">${x.n}</td><td class="num">${fC(x.monto)}</td><td class="num">${mes === S.D.mes ? fC(metaSql(eq)) : '—'}</td><td class="num">${fN(x.cred)}</td></tr>`).join('')}
