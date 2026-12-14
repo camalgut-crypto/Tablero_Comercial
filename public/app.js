@@ -60,7 +60,7 @@ const ok = (r) => { if (r.error) throw r.error; return r.data; };
 const errMsg = (e) => (e?.message || String(e)).replace(/^.*?ERROR:\s*/, '');
 
 // ------------------------------------------------------------------ estado
-const S = { perfil: null, misEquipos: [], D: null, M: null, vista: 'agenda', ficha: 'Total Nicaragua', medio: '', modo: 'mes', semSel: null, ord: {}, medMet: 'formalizados', detAbierto: false };
+const S = { perfil: null, misEquipos: [], D: null, M: null, vista: 'agenda', ficha: 'Total Nicaragua', medio: '', modo: 'mes', semSel: null, ord: {}, medMet: 'formalizados', detAbierto: false, abiertos: new Set() };
 const esAdmin = () => S.perfil?.rol === 'admin';
 const esGerencia = () => ['admin', 'gerencia'].includes(S.perfil?.rol);
 const puedeEditar = (eq) => esGerencia() || (S.perfil?.rol === 'editor' && S.misEquipos.includes(eq));
@@ -446,26 +446,38 @@ function mediosDe(eq) {
   return m;
 }
 
-// cols: [{t, v: (eq) => valor para ordenar, h: (eq) => html, num}]
-function tablaDet(id, cols, grupos = GRUPOS_DET()) {
-  const o = S.ord[id];
+// Jerarquía del detalle: CDN global se abre en zonas y Corporativo; cada zona, en sus sucursales
+const ARBOL = () => ({ [TOTAL]: CANALES, [CDN]: ['Zona 1', 'Zona 2', CORP], 'Zona 1': ZONAS['Zona 1'], 'Zona 2': ZONAS['Zona 2'] });
+const PLEGABLES = [CDN, 'Zona 1', 'Zona 2'];
+
+// cols: [{t, v: (eq) => valor para ordenar, h: (eq) => html, num}]; el orden se aplica entre hermanos
+function tablaDet(id, cols, grupos = ['canales', 'cdn']) {
+  const o = S.ord[id], arbol = ARBOL();
   const ordenar = (l) => (o ? [...l].sort((a, b) => {
     const va = cols[o.c].v(a), vb = cols[o.c].v(b);
     if (va == null) return 1; if (vb == null) return -1;
     return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * o.d;
   }) : l);
-  const fila = (eq, total) => `<tr class="${total ? (eq === TOTAL ? 'tot' : 'subtot') : esSubCdn(eq) && !o ? 'sub' : ''}">
-    <td><a href="#" data-ficha="${esc(eq)}">${esc(lbl(eq))}</a></td>${cols.slice(1).map((c) => `<td class="${c.num === false ? '' : 'num'}">${c.h(eq)}</td>`).join('')}</tr>`;
+  const filas = (eq, nivel) => {
+    const pleg = PLEGABLES.includes(eq), abierto = S.abiertos.has(eq);
+    const cls = eq === TOTAL ? 'tot' : pleg ? 'subtot' : nivel > 1 ? 'sub' : '';
+    let h = `<tr class="${cls}"><td style="padding-left:${8 + Math.max(nivel - 1, 0) * 18}px">${pleg
+      ? `<button class="plegar" data-plegar="${esc(eq)}" aria-expanded="${abierto}" title="${abierto ? 'Contraer' : 'Expandir'}">${abierto ? '▾' : '▸'}</button>` : ''}<a href="#" data-ficha="${esc(eq)}">${esc(lbl(eq))}</a></td>
+      ${cols.slice(1).map((c) => `<td class="${c.num === false ? '' : 'num'}">${c.h(eq)}</td>`).join('')}</tr>`;
+    if (arbol[eq] && (!pleg || abierto)) h += ordenar(arbol[eq]).map((e) => filas(e, eq === TOTAL ? 0 : nivel + 1)).join('');
+    return h;
+  };
   return `<div class="tabla-wrap det-wrap"><table class="t tdet"><thead><tr>${cols.map((c, i) =>
     `<th class="${i && c.num !== false ? 'num' : ''}" data-ord="${id}:${i}" title="Ordenar">${c.t}<span class="ord">${o?.c === i ? (o.d > 0 ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr></thead>
-    <tbody>${grupos.map(([g, [tot, ...resto]]) => `<tr class="grupo"><td colspan="${cols.length}">${g}</td></tr>${fila(tot, true)}${ordenar(resto).map((e) => fila(e, ['Zona 1', 'Zona 2'].includes(e) && !o)).join('')}`).join('')}</tbody></table></div>`;
+    <tbody>${grupos.includes('canales') ? `<tr class="grupo"><td colspan="${cols.length}">Canales</td></tr>${filas(TOTAL, 0)}` : ''}
+    ${grupos.includes('cdn') ? `<tr class="grupo"><td colspan="${cols.length}">Centros de negocio</td></tr>${filas(CDN, 1)}` : ''}</tbody></table></div>`;
 }
 
-function detalleMarcador() {
+// Columnas de la tabla de colocación del mes (marcador y fichas de Total y CDN)
+function colsColocacion() {
   const M = S.M, U = M.U, e = M.esperado;
   const proy = (eq) => (e ? U[eq].real / e : null);
-  // 1. Colocación del mes
-  const t1 = tablaDet('col', [
+  return [
     { t: '', v: lbl },
     { t: 'Meta mes', v: (q) => U[q].meta, h: (q) => fC(U[q].meta) },
     { t: 'Real acumulado', v: (q) => U[q].real, h: (q) => fC(U[q].real) },
@@ -475,7 +487,14 @@ function detalleMarcador() {
     { t: '% proyección', v: (q) => (U[q].meta ? proy(q) / U[q].meta : null), h: (q) => (U[q].meta ? sem(proy(q) / U[q].meta, 1) : '—') },
     { t: 'Créditos real / meta', v: (q) => U[q].creditos, h: (q) => `${fN(U[q].creditos)} / ${U[q].metaN ? fN(U[q].metaN) : '—'}` },
     { t: 'HC', v: hcDe, h: (q) => fN(hcDe(q)) },
-  ]);
+  ];
+}
+
+function detalleMarcador() {
+  const M = S.M, U = M.U, e = M.esperado;
+  const proy = (eq) => (e ? U[eq].real / e : null);
+  // 1. Colocación del mes
+  const t1 = tablaDet('col', colsColocacion());
   // 2. Semana a semana
   const sems = Object.values(M.semanas);
   const espDe = (w) => { const t = M.cal.filter((d) => d.semana === w.semana && d.fecha <= M.hasta).reduce((a, d) => a + d.peso, 0); return w.dh ? t / w.dh : 0; };
@@ -503,7 +522,9 @@ function detalleMarcador() {
   ]);
   const sinCanal = S.D.emb.filter((r) => r.equipo === SIN).reduce((a, r) => a + +r.solicitudes, 0);
   // 4. Medios de captación
-  const colsMed = [TOTAL, ...CANALES, CDN, 'Zona 1', 'Zona 2'], MD = Object.fromEntries(colsMed.map((q) => [q, mediosDe(q)]));
+  const colsMed = [TOTAL, ...CANALES, CDN];
+  if (S.abiertos.has(CDN)) for (const z of ['Zona 1', 'Zona 2', CORP]) { colsMed.push(z); if (S.abiertos.has(z)) colsMed.push(...ZONAS[z]); }
+  const MD = Object.fromEntries(colsMed.map((q) => [q, mediosDe(q)]));
   const met = S.medMet || 'formalizados';
   const valor = (q, m) => { const x = MD[q][m]; if (!x) return null; return met === 'conversion' ? (x.solicitudes ? x.formalizados / x.solicitudes : null) : x[met]; };
   const fmt = (v) => (v == null || v === 0 ? '—' : met === 'monto' ? fC(v) : met === 'conversion' ? fP(v) : fN(v));
@@ -511,11 +532,15 @@ function detalleMarcador() {
   const medios = Object.keys(MD[TOTAL]).sort((a, b) => o ? ((o.c === 0 ? a.localeCompare(b) : (valor(colsMed[o.c - 1], a) ?? -1) - (valor(colsMed[o.c - 1], b) ?? -1)) * o.d)
     : (valor(TOTAL, b) ?? -1) - (valor(TOTAL, a) ?? -1));
   const t4 = `<div class="tabla-wrap det-wrap" style="max-height:520px"><table class="t tdet"><thead><tr>
-    ${['Medio de captación', ...colsMed.map(lbl)].map((t, i) => `<th class="${i ? 'num' : ''}" data-ord="med:${i}" title="Ordenar">${t}<span class="ord">${o?.c === i ? (o.d > 0 ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr></thead>
+    ${['Medio de captación', ...colsMed].map((q, i) => `<th class="${i ? 'num' : ''} ${CDNS.includes(q) ? 'sub' : ''}" data-ord="med:${i}" title="Ordenar">${i && PLEGABLES.includes(q)
+      ? `<button class="plegar" data-plegar="${esc(q)}" aria-expanded="${S.abiertos.has(q)}" title="${S.abiertos.has(q) ? 'Contraer' : 'Expandir'}">${S.abiertos.has(q) ? '▾' : '▸'}</button>` : ''}${i ? esc(lbl(q)) : q}<span class="ord">${o?.c === i ? (o.d > 0 ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr></thead>
     <tbody>${medios.map((m) => `<tr><td><b>${esc(m)}</b></td>${colsMed.map((q) => `<td class="num">${fmt(valor(q, m))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
   const cab = (n, t, extra = '') => `<div class="det-cab"><span class="det-n">${n}</span><h3>${t}</h3><span class="det-nota">${extra}</span></div>`;
+  const todoAbierto = PLEGABLES.every((q) => S.abiertos.has(q));
   return `<details class="caja det" id="detMarcador" ${S.detAbierto ? 'open' : ''}><summary><b>Ver detalle: tablas por canal y zona, embudo y medios de captación</b></summary>
+    <div class="det-plegar"><button class="btn lin mini" id="btnPlegarTodo">${todoAbierto ? '▴ Contraer CDN y zonas' : '▾ Expandir CDN y zonas'}</button>
+      <span class="small muted">Use ▸ en CDN global y en cada zona para ver su detalle.</span></div>
     <section>${cab(1, 'Colocación del mes — meta vs real vs proyección', `Esperado al corte del mes: <b>${fP(e)}</b> · toque un nombre para abrir su ficha`)}${t1}
       <p class="small muted">HC: asesores con meta en el PPTO del mes, sin contar salidas. Corporativo suma al CDN global y a la zona de cada ejecutivo.</p></section>
     <section>${cab(2, 'Semana a semana — real vs meta de cada semana', `Semanas pasadas contra 100% · la semana en curso contra lo esperado al corte`)}${t2}
@@ -535,6 +560,13 @@ function conectarDetalle(cont) {
     S.ord[id] = o?.c === +c ? (o.d === -1 ? { c: +c, d: 1 } : null) : { c: +c, d: -1 };
     pintar();
   }));
+  cont.querySelectorAll('[data-plegar]').forEach((b) => (b.onclick = (e) => {
+    e.preventDefault(); e.stopPropagation(); delete S.ord.med; const q = b.dataset.plegar;
+    if (S.abiertos.has(q)) S.abiertos.delete(q); else { S.abiertos.add(q); if (q !== CDN) S.abiertos.add(CDN); }
+    pintar();
+  }));
+  const bt = cont.querySelector('#btnPlegarTodo');
+  if (bt) bt.onclick = () => { delete S.ord.med; S.abiertos = PLEGABLES.every((q) => S.abiertos.has(q)) ? new Set() : new Set(PLEGABLES); pintar(); };
   const sm = cont.querySelector('#selMet'); if (sm) sm.onchange = (e) => { S.medMet = e.target.value; pintar(); };
 }
 
@@ -657,14 +689,14 @@ function pintarFicha() {
     <div class="dos"><div>${cajaCompromiso(eq)}</div><div>${cajaSemanas(eq)}</div></div>
     ${cajaDia(eq)}
     ${eq.startsWith('Zona') ? `<div class="caja"><h3>CDN de ${esc(eq)}</h3>${tablaResumen(CDNS.filter((e) => zonaDe(e) === eq))}${hallazgosCdn(eq)}</div>` : ''}
-    ${[TOTAL, CDN].includes(eq) ? `<div class="caja"><h3>Equipos</h3>${tablaResumen(Object.keys(M.U).filter((e) => e !== eq))}</div>` : ''}
+    ${[TOTAL, CDN].includes(eq) ? `<div class="caja"><h3>Equipos</h3><p class="small muted">Use ▸ en CDN global y en cada zona para ver su detalle.</p>${tablaDet('fic', colsColocacion(), eq === CDN ? ['cdn'] : ['canales', 'cdn'])}</div>` : ''}
     <div class="dos"><div>${cajaEmbudo(eq)}</div><div>${cajaMedios(eq)}</div></div>
     ${cajaAcciones(eq)}
     ${cajaAsesores(eq)}`;
   $('vFicha').innerHTML = h;
   $('selFicha').onchange = (e) => { S.ficha = e.target.value; pintar(); };
   $('vFicha').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; pintar(); }));
-  conectarCompromiso(eq); conectarAcciones(eq); conectarDia();
+  conectarCompromiso(eq); conectarAcciones(eq); conectarDia(); conectarDetalle($('vFicha'));
   const sm = $('selMedio'); if (sm) sm.onchange = (e) => { S.medio = e.target.value; pintar(); };
 }
 

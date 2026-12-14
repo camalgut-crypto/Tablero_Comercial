@@ -268,3 +268,8 @@ table.tdet th:first-child { z-index: 2; }
 .tdet tr.sub td:first-child a { font-weight: 400; color: var(--texto); }
 .tdet td .sem { margin-top: 2px; }
 .tdet tr.tot .pos, .tdet tr.tot .neg { color: #fff; }
+.plegar { border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px; padding: 0 6px 0 0; line-height: 1; }
+.plegar:hover { color: var(--verde); }
+table.tdet th .plegar { color: #fff; }
+table.tdet th.sub { font-weight: 400; opacity: .9; }
+.det-plegar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
