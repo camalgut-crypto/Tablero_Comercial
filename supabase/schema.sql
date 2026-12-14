@@ -175,6 +175,8 @@ create table if not exists public.tc_embudo (
   formalizados int not null default 0,
   primary key (mes, equipo)
 );
+-- Pre-análisis va aparte de "en análisis": es un estado aprobado (aprobados = formalizado + sin formalizar + pre-análisis + TUD)
+alter table public.tc_embudo add column if not exists pre_analisis int default 0;
 
 create table if not exists public.tc_medios (
   mes date not null,

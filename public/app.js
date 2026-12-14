@@ -429,10 +429,11 @@ function hcDe(eq) {
     && !m.nit.startsWith('SIN NIT') && !sal.has(m.nit)).length;
 }
 function embudoDe(eq) {
-  const bases = baseDe(eq), e = { solicitudes: 0, en_analisis: 0, aprobados_sin_formalizar: 0, tud: 0, rechazados: 0 };
-  for (const r of S.D.emb) if (bases.includes(r.equipo)) for (const k in e) e[k] += +r[k];
+  const bases = baseDe(eq), e = { solicitudes: 0, en_analisis: 0, pre_analisis: 0, aprobados_sin_formalizar: 0, tud: 0, rechazados: 0 };
+  for (const r of S.D.emb) if (bases.includes(r.equipo)) for (const k in e) e[k] += +(r[k] ?? 0);
   e.formalizados = S.M.U[eq].creditos;
-  e.aprobados = e.aprobados_sin_formalizar + e.formalizados + e.tud;
+  // Aprobados = formalizado + aprobado sin formalizar + pre-análisis + TUD (jerarquía de la Gerencia Comercial)
+  e.aprobados = e.formalizados + e.aprobados_sin_formalizar + e.pre_analisis + e.tud;
   e.pAprob = e.solicitudes ? e.aprobados / e.solicitudes : null;
   e.pForm = e.aprobados ? e.formalizados / e.aprobados : null;
   return e;
@@ -449,6 +450,8 @@ function mediosDe(eq) {
 // Jerarquía del detalle: CDN global se abre en zonas y Corporativo; cada zona, en sus sucursales
 const ARBOL = () => ({ [TOTAL]: CANALES, [CDN]: ['Zona 1', 'Zona 2', CORP], 'Zona 1': ZONAS['Zona 1'], 'Zona 2': ZONAS['Zona 2'] });
 const PLEGABLES = [CDN, 'Zona 1', 'Zona 2'];
+const APROB = 'aprobados'; // columna Aprobados del embudo, que se abre en sus 4 estados
+const btnPleg = (q) => `<button class="plegar" data-plegar="${esc(q)}" aria-expanded="${S.abiertos.has(q)}" title="${S.abiertos.has(q) ? 'Contraer' : 'Expandir'}">${S.abiertos.has(q) ? '▾' : '▸'}</button>`;
 
 // cols: [{t, v: (eq) => valor para ordenar, h: (eq) => html, num}]; el orden se aplica entre hermanos
 function tablaDet(id, cols, grupos = ['canales', 'cdn']) {
@@ -468,7 +471,7 @@ function tablaDet(id, cols, grupos = ['canales', 'cdn']) {
     return h;
   };
   return `<div class="tabla-wrap det-wrap"><table class="t tdet"><thead><tr>${cols.map((c, i) =>
-    `<th class="${i && c.num !== false ? 'num' : ''}" data-ord="${id}:${i}" title="Ordenar">${c.t}<span class="ord">${o?.c === i ? (o.d > 0 ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr></thead>
+    `<th class="${i && c.num !== false ? 'num' : ''} ${c.cls || ''}" data-ord="${id}:${i}" title="Ordenar">${c.t}<span class="ord">${o?.c === i ? (o.d > 0 ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr></thead>
     <tbody>${grupos.includes('canales') ? `<tr class="grupo"><td colspan="${cols.length}">Canales</td></tr>${filas(TOTAL, 0)}` : ''}
     ${grupos.includes('cdn') ? `<tr class="grupo"><td colspan="${cols.length}">Centros de negocio</td></tr>${filas(CDN, 1)}` : ''}</tbody></table></div>`;
 }
@@ -515,8 +518,9 @@ function detalleMarcador() {
   const pct = (q, k) => { const v = E[q][k], r = ref(q)[k]; return v == null ? '—' : `<span class="${[TOTAL, CDN].includes(q) || r == null ? '' : v >= r ? 'pos' : 'neg'}">${fP(v)}</span>`; };
   const t3 = tablaDet('emb', [
     { t: '', v: lbl },
-    ...[['Solicitudes', 'solicitudes'], ['Aprobados', 'aprobados'], ['Formalizado', 'formalizados'], ['Aprobado sin formalizar', 'aprobados_sin_formalizar'],
-      ['Pre-análisis', 'en_analisis'], ['TUD', 'tud'], ['Rechazado', 'rechazados']].map(([t, k]) => ({ t, v: (q) => E[q][k], h: (q) => fN(E[q][k]) })),
+    ...[['Solicitudes', 'solicitudes'], [`${btnPleg(APROB)}Aprobados`, 'aprobados', 'grupo'],
+      ...(S.abiertos.has(APROB) ? [['Formalizado', 'formalizados', 'sub'], ['Aprobado sin formalizar', 'aprobados_sin_formalizar', 'sub'], ['Pre-análisis', 'pre_analisis', 'sub'], ['TUD', 'tud', 'sub']] : []),
+      ['Rechazado', 'rechazados'], ['En análisis', 'en_analisis']].map(([t, k, cls]) => ({ t, cls, v: (q) => E[q][k], h: (q) => (cls === 'grupo' ? `<b>${fN(E[q][k])}</b>` : fN(E[q][k])) })),
     { t: '% aprobación', v: (q) => E[q].pAprob, h: (q) => pct(q, 'pAprob') },
     { t: '% formalización (s/ aprobados)', v: (q) => E[q].pForm, h: (q) => pct(q, 'pForm') },
   ]);
@@ -546,8 +550,8 @@ function detalleMarcador() {
     <section>${cab(2, 'Semana a semana — real vs meta de cada semana', `Semanas pasadas contra 100% · la semana en curso contra lo esperado al corte`)}${t2}
       <p class="small muted">Cada celda: colocación real de la semana y su % contra la meta de esa semana (meta del mes ÷ días hábiles del mes × días hábiles de la semana).</p></section>
     <section>${cab(3, 'Embudo del mes por canal y CDN', '% en verde/rojo: arriba o abajo de su referencia (CDN global para CDN y zonas; total para canales)')}${t3}
-      <p class="small muted">Mes actual al corte. Solicitudes por estado desde la bitácora; formalizados desde la colocación. Aprobados = aprobado sin formalizar + formalizado + TUD.
-      ${sinCanal ? `${fN(sinCanal)} solicitudes sin canal en la bitácora (web/bot) suman al total pero a ningún CDN ni canal.` : ''} El embudo de las zonas no incluye a Corporativo (sus solicitudes llegan sumadas por equipo).</p></section>
+      <p class="small muted">Mes actual al corte. Solicitudes por estado desde la bitácora; formalizados desde la colocación.
+      Aprobados = formalizado + aprobado sin formalizar + pre-análisis + TUD (use ▸ en Aprobados para ver el desglose). ${sinCanal ? `${fN(sinCanal)} solicitudes sin canal en la bitácora (web/bot) suman al total pero a ningún CDN ni canal.` : ''} El embudo de las zonas no incluye a Corporativo (sus solicitudes llegan sumadas por equipo).</p></section>
     <section>${cab(4, 'Medios de captación por canal y zona — mes', `<select id="selMet">${[['formalizados', 'Formalizados (#)'], ['solicitudes', 'Solicitudes (#)'], ['monto', 'Monto (C$)'], ['conversion', '% conversión']]
       .map(([k, t]) => `<option value="${k}" ${k === met ? 'selected' : ''}>${t}</option>`).join('')}</select>`)}${t4}
       <p class="small muted">"SIN MEDIO": solicitudes sin medio registrado en Genesis.</p></section>
@@ -561,12 +565,15 @@ function conectarDetalle(cont) {
     pintar();
   }));
   cont.querySelectorAll('[data-plegar]').forEach((b) => (b.onclick = (e) => {
-    e.preventDefault(); e.stopPropagation(); delete S.ord.med; const q = b.dataset.plegar;
-    if (S.abiertos.has(q)) S.abiertos.delete(q); else { S.abiertos.add(q); if (q !== CDN) S.abiertos.add(CDN); }
+    e.preventDefault(); e.stopPropagation(); delete S.ord.med; delete S.ord.emb; const q = b.dataset.plegar;
+    if (S.abiertos.has(q)) S.abiertos.delete(q); else { S.abiertos.add(q); if (q in ZONAS) S.abiertos.add(CDN); }
     pintar();
   }));
   const bt = cont.querySelector('#btnPlegarTodo');
-  if (bt) bt.onclick = () => { delete S.ord.med; S.abiertos = PLEGABLES.every((q) => S.abiertos.has(q)) ? new Set() : new Set(PLEGABLES); pintar(); };
+  if (bt) bt.onclick = () => {
+    delete S.ord.med; const ap = S.abiertos.has(APROB);
+    S.abiertos = PLEGABLES.every((q) => S.abiertos.has(q)) ? new Set() : new Set(PLEGABLES); if (ap) S.abiertos.add(APROB); pintar();
+  };
   const sm = cont.querySelector('#selMet'); if (sm) sm.onchange = (e) => { S.medMet = e.target.value; pintar(); };
 }
 
@@ -858,16 +865,13 @@ function hallazgosCdn(zona) {
 
 function cajaEmbudo(eq) {
   const bases = baseDe(eq), M = S.M;
-  const e = { solicitudes: 0, en_analisis: 0, aprobados_sin_formalizar: 0, tud: 0, rechazados: 0, formalizados: 0 };
-  for (const r of S.D.emb) if (bases.includes(r.equipo)) for (const k in e) e[k] += +r[k];
-  e.formalizados = M.U[eq].creditos;
-  const aprob = e.aprobados_sin_formalizar + e.formalizados + e.tud;
-  const pasos = [['Solicitudes', e.solicitudes], ['En análisis', e.en_analisis], ['Aprobados', aprob], ['Rechazados', e.rechazados],
-    ['Aprobados sin formalizar', e.aprobados_sin_formalizar], ['TUD', e.tud], ['Formalizados', e.formalizados]];
+  const e = embudoDe(eq), aprob = e.aprobados;
+  const pasos = [['Solicitudes', e.solicitudes], ['Aprobados', aprob], ['· Formalizados', e.formalizados], ['· Aprobados sin formalizar', e.aprobados_sin_formalizar],
+    ['· Pre-análisis', e.pre_analisis], ['· TUD', e.tud], ['Rechazados', e.rechazados], ['En análisis', e.en_analisis]];
   const max = Math.max(1, ...pasos.map((p) => p[1]));
   return `<div class="caja"><h3>Embudo de solicitudes</h3><div class="embudo">${pasos.map(([t, v]) =>
     `<div class="paso"><span>${t}</span><div class="b" style="width:${(v / max) * 100}%"></div><span class="num">${fN(v)}</span></div>`).join('')}</div>
-    <p class="small"><b>% formalización: ${fP(aprob ? e.formalizados / aprob : null)}</b> <span class="muted">(formalizados ÷ aprobados; los aprobados incluyen sin formalizar, formalizados y TUD)</span></p></div>`;
+    <p class="small"><b>% formalización: ${fP(aprob ? e.formalizados / aprob : null)}</b> <span class="muted">(formalizados ÷ aprobados; los aprobados incluyen formalizados, sin formalizar, pre-análisis y TUD)</span></p></div>`;
 }
 
 function cajaMedios(eq) {

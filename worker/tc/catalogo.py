@@ -65,10 +65,13 @@ def canal_de(equipo: str) -> str:
 
 
 # ---------- Embudo: estado de Genesis -> macroestado ----------
-_EN_ANALISIS = {"EN ANALISIS", "ENVIADO", "PENDIENTES", "PRE ANALISIS", "PREAPROBADO CONDICIONADO",
-                "REVISION APROBADOR", "VERIFICADOR MOTORIZADO", "POR ASIGNAR A ANALISTA", "COMITE CREDITO",
-                "DEVUELTO GERENCIA", "RESOLUCION APROBADA"}
-_TUD = {"ANULADO", "VENCIDO", "RECHAZADO POR RECEPCION", "CREACION DE NUEVO ID"}
+# Jerarquía de la Gerencia Comercial: APROBADO = FORMALIZADO + APROBADO SIN FORMALIZAR + PRE ANALISIS + TUD;
+# luego RECHAZADO y EN ANALISIS. Aquí se devuelve el estado final (el aprobado sin formalizar sale de
+# "APROBADO" que no está en la colocación; formalizado sale de la colocación).
+_EN_ANALISIS = {"EN ANALISIS", "ENVIADO", "PENDIENTES", "PREAPROBADO CONDICIONADO",
+                "REVISION APROBADOR", "VERIFICADOR MOTORIZADO", "POR ASIGNAR ANALISTA", "POR ASIGNAR A ANALISTA",
+                "ANALISTA ASIGNADO", "COMITE CREDITO", "DEVUELTO GERENCIA", "RESOLUCION APROBADA"}
+_TUD = {"ANULADO", "VENCIDO", "CREACION DE NUEVO ID"}
 
 
 def macroestado(estado) -> str:
@@ -78,6 +81,8 @@ def macroestado(estado) -> str:
         return "TUD"
     if e.startswith("RECHAZADO"):
         return "RECHAZADO"
+    if e == "PRE ANALISIS":
+        return "PRE ANALISIS"
     if e in _EN_ANALISIS:
         return "EN ANALISIS"
     if (e.startswith("APROBADO") or e.startswith("EXPEDIENTE")

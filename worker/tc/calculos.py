@@ -238,17 +238,17 @@ def calcular(p: dict) -> dict[str, pd.DataFrame]:
     # Embudo por unidad
     bi = _expandir(p["bitacora"], asig)
     bm = bi[bi.creada_mes]
-    emb = pd.crosstab(bm.unidad, bm.macro).reindex(columns=["EN ANALISIS", "APROBADO", "RECHAZADO", "TUD"],
+    emb = pd.crosstab(bm.unidad, bm.macro).reindex(columns=["EN ANALISIS", "PRE ANALISIS", "APROBADO", "RECHAZADO", "TUD"],
                                                    fill_value=0)
     form = co.groupby("unidad").cuenta.sum()
     llaves_form = set(p["coloc"].llave)
     aprob_sf = bm[(bm.macro == "APROBADO") & ~bm.llave.isin(llaves_form)].groupby("unidad").size()
     embudo = pd.DataFrame({
         "solicitudes": bm.groupby("unidad").size(),
-        "en_analisis": emb["EN ANALISIS"], "aprobados_sin_formalizar": aprob_sf,
+        "en_analisis": emb["EN ANALISIS"], "pre_analisis": emb["PRE ANALISIS"], "aprobados_sin_formalizar": aprob_sf,
         "tud": emb["TUD"], "rechazados": emb["RECHAZADO"], "formalizados": form,
     }).fillna(0).astype(int)
-    embudo["aprobados"] = embudo.aprobados_sin_formalizar + embudo.formalizados + embudo.tud
+    embudo["aprobados"] = embudo.aprobados_sin_formalizar + embudo.formalizados + embudo.pre_analisis + embudo.tud
     embudo["pct_formalizacion"] = embudo.formalizados / embudo.aprobados.replace(0, np.nan)
     embudo = embudo.reset_index(names="equipo")
 
@@ -296,6 +296,7 @@ def paquete(p: dict) -> dict:
     emb = pd.DataFrame({
         "solicitudes": bm.groupby("equipo").size(),
         "en_analisis": bm[bm.macro == "EN ANALISIS"].groupby("equipo").size(),
+        "pre_analisis": bm[bm.macro == "PRE ANALISIS"].groupby("equipo").size(),
         "aprobados_sin_formalizar": bm[(bm.macro == "APROBADO") & ~bm.llave.isin(llaves)].groupby("equipo").size(),
         "tud": bm[bm.macro == "TUD"].groupby("equipo").size(),
         "rechazados": bm[bm.macro == "RECHAZADO"].groupby("equipo").size(),
