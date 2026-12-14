@@ -184,3 +184,52 @@ table.t tr.salio td { color: var(--gris); font-style: italic; }
 .mini .cab { display: flex; gap: 6px; align-items: center; justify-content: space-between; margin-bottom: 2px; }
 .mini .cab a { color: var(--texto); text-decoration: none; margin-right: auto; }
 .mini .medidor { height: 7px; margin: 5px 0 3px; }
+
+/* ---------- Marcador: barra Semana / Mes ---------- */
+.mc-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+.mc-barra .seg { display: inline-flex; align-items: center; gap: 2px; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 99px; padding: 3px; }
+.mc-barra .seg span { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--gris); padding: 0 8px; }
+.mc-barra .seg button { border: 0; background: none; color: var(--texto); font-weight: 700; padding: 6px 14px; border-radius: 99px; cursor: pointer; }
+.mc-barra .seg button.on { background: var(--verde); color: #fff; }
+.mc-sel { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--gris); }
+.mc-sel select { width: auto; text-transform: none; font-size: 14px; font-weight: 700; color: var(--texto); }
+.mc-barra .chip, .mc-comp .chip { background: var(--tarjeta); border: 1px solid var(--borde); color: var(--texto); font-size: 13px; font-weight: 400; text-transform: none; padding: 5px 12px; }
+
+/* ---------- Marcador: MCI con dos medidas ---------- */
+.mc { background: var(--navy); color: #fff; border-radius: 16px; padding: 16px 18px; margin-bottom: 14px; position: relative; overflow: hidden; }
+.mc-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 16px; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,.15); }
+.mc-cab h2 { color: #fff; margin: 0; font-size: 20px; }
+.mc-cab span { font-size: 13px; color: rgba(255,255,255,.8); }
+.mc-medidas { display: grid; grid-template-columns: 1fr 1fr .8fr; gap: 14px; }
+.medida { background: rgba(255,255,255,.06); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.medida .cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.medida .et { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: rgba(255,255,255,.8); font-weight: 700; }
+.medida .cifra { font-size: 40px; font-weight: 800; line-height: 1.05; }
+.medida .cifra small { font-size: 18px; color: rgba(255,255,255,.75); }
+.medida .sub { font-size: 13px; color: rgba(255,255,255,.8); }
+.medida .lin { font-size: 14px; }
+.medida .medidor { background: rgba(255,255,255,.18); }
+.medida .medidor .marca { background: #fff; }
+.mc .pos { color: #7EE08A; font-weight: 700; } .mc .neg { color: #FF9A9A; font-weight: 700; }
+.pos { color: var(--ok); font-weight: 700; } .neg { color: var(--bad); font-weight: 700; }
+.puntos { display: flex; gap: 6px; margin: 6px 0; }
+.punto { width: 22px; height: 22px; border-radius: 50%; background: rgba(255,255,255,.25); }
+.punto.verde { background: var(--ok); } .punto.amarillo { background: var(--amarillo); } .punto.rojo { background: var(--rojo); }
+
+/* ---------- Marcador: compromiso total de la semana ---------- */
+.mc-comp { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 10px 16px; align-items: start; border: 2px solid var(--amarillo); background: var(--warn-bg); border-radius: 14px; padding: 14px 18px; margin-bottom: 14px; }
+.mc-comp .et { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; color: var(--gris); margin-bottom: 4px; }
+.mc-comp .cifra { font-size: 28px; font-weight: 800; line-height: 1.1; }
+.mc-comp .sub { font-size: 13px; color: var(--gris); }
+.mc-comp .chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.mc-comp .chip { text-decoration: none; }
+.mc-comp .chip.si { border-color: var(--verde); }
+
+/* ---------- Tarjetas: monto y volumen por separado ---------- */
+.tarjeta .t-medida { border-top: 1px solid var(--borde); padding-top: 6px; }
+.tarjeta .t-medida .et { display: flex; justify-content: space-between; align-items: center; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; color: var(--gris); }
+
+@media (max-width: 900px) {
+  .mc-medidas, .mc-comp { grid-template-columns: 1fr; }
+  .medida .cifra { font-size: 32px; }
+}
