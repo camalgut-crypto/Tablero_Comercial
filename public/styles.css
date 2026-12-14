@@ -233,3 +233,4 @@ table.t tr.salio td { color: var(--gris); font-style: italic; }
   .mc-medidas, .mc-comp { grid-template-columns: 1fr; }
   .medida .cifra { font-size: 32px; }
 }
+.aviso-corp { background: var(--warn-bg); color: var(--warn); border-left: 4px solid var(--warn); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; font-size: 13px; }
