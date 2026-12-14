@@ -571,7 +571,7 @@ function pintarAgenda() {
           <a href="#" class="paso-ir" data-ir="${p.vista}">Ir a ${esc(nombreTab[p.vista])} →</a></div>
       </div>`).join('')}
     </div>
-    <div class="guia-mascota"><img src="img/prestamito_meta.png" alt="Prestamito"><b>¡Apoyándote siempre!</b></div>
+    <div class="guia-mascota"><img src="img/prestamito_meta.png?v=2" alt="Prestamito"><b>¡Apoyándote siempre!</b></div>
   </div>
   <div class="caja agenda-estado">
     <h3>Preparación · S${M.semAct} ${s ? `<span class="muted small">${fFecha(s.desde)} al ${fFecha(s.hasta)} · datos al ${fFecha(M.hasta)}</span>` : ''}</h3>
