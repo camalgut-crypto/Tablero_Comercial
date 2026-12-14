@@ -60,7 +60,7 @@ const ok = (r) => { if (r.error) throw r.error; return r.data; };
 const errMsg = (e) => (e?.message || String(e)).replace(/^.*?ERROR:\s*/, '');
 
 // ------------------------------------------------------------------ estado
-const S = { perfil: null, misEquipos: [], D: null, M: null, vista: 'marcador', ficha: 'Total Nicaragua', medio: '', modo: 'mes', semSel: null };
+const S = { perfil: null, misEquipos: [], D: null, M: null, vista: 'agenda', ficha: 'Total Nicaragua', medio: '', modo: 'mes', semSel: null };
 const esAdmin = () => S.perfil?.rol === 'admin';
 const esGerencia = () => ['admin', 'gerencia'].includes(S.perfil?.rol);
 const puedeEditar = (eq) => esGerencia() || (S.perfil?.rol === 'editor' && S.misEquipos.includes(eq));
@@ -127,8 +127,10 @@ function aplicarTema(t) { document.documentElement.dataset.tema = t; localStorag
 $('btnTema').onclick = () => aplicarTema(document.documentElement.dataset.tema === 'oscuro' ? 'claro' : 'oscuro');
 
 // ------------------------------------------------------------------ pestañas
+const TABS = [['agenda', 'Agenda Comercial'], ['marcador', 'Marcador'], ['ficha', 'Fichas por equipo'], ['compdia', 'Compromiso del día'],
+  ['numeros', 'Números del equipo'], ['cumplimiento', 'Cumplimiento de compromiso']];
 function armarTabs() {
-  const tabs = [['marcador', 'Marcador'], ['agenda', 'Agenda 4DX'], ['ficha', 'Fichas por equipo']];
+  const tabs = [...TABS];
   if (esAdmin()) tabs.push(['config', 'Configuración'], ['usuarios', 'Usuarios']);
   $('tabs').innerHTML = tabs.map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('');
   $('tabs').onclick = (e) => { const v = e.target.dataset.v; if (v) { S.vista = v; pintar(); } };
@@ -309,6 +311,8 @@ const etqVenc = (v) => (v ? `<span class="etq ${v === 'vencida' ? 'bad' : 'warn'
 function pintar() {
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.vista);
   for (const [v, id] of [['marcador', 'vMarcador'], ['agenda', 'vAgenda'], ['ficha', 'vFicha'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) $(id).hidden = S.vista !== v;
+  $('vPend').hidden = !(S.vista in EN_CONSTRUCCION);
+  if (S.vista in EN_CONSTRUCCION) return pintarPendiente(S.vista);
   if (!S.M) return;
   ({ marcador: pintarMarcador, agenda: pintarAgenda, ficha: pintarFicha, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
 }
@@ -409,60 +413,62 @@ function pintarMarcador() {
 }
 
 const equiposAgenda = () => TARJETAS;
+// Pasos de la reunión; cada número lleva a la pestaña donde se trabaja ese paso
+const PASOS = [
+  { n: 1, color: 'navy', quien: 'Gerencia — Marcador general', titulo: 'Apertura', vista: 'marcador',
+    txt: 'Resultado global de colocación vs. meta y vs. lo esperado al corte. Máximo 3 mensajes (positivos o de alerta), sin entrar al detalle.' },
+  { n: 2, color: 'verde', quien: 'Cada líder expone su ficha', titulo: 'Rendición por CDN y canal', vista: 'ficha',
+    txt: '% de la semana y del mes · ¿cumplió el compromiso de la semana anterior? · cuánta gente de su equipo coloca todos los días, cada 2 y cada 3.' },
+  { n: 3, color: 'naranja', quien: 'Cada líder', titulo: 'Hallazgos', vista: 'compdia',
+    txt: 'Máximo 3: por qué se dio el resultado, no solo el número.' },
+  { n: 4, color: 'cielo', quien: 'Cada líder', titulo: 'Compromiso y acciones', vista: 'numeros',
+    txt: 'Monto y # de créditos que se compromete a colocar. Se revisan las acciones abiertas (las que no se cerraron pasan solas a la semana siguiente) y se agregan las nuevas con responsable, fecha e indicador.' },
+  { n: 5, color: 'lima', quien: 'Gerencia', titulo: 'Cierre y validación', vista: 'cumplimiento',
+    txt: 'Resumen de compromisos y foco de la semana. La Gerencia valida cada ficha (✓) y, al terminar la semana, la cierra para que quede como registro.' },
+];
 
 function pintarAgenda() {
-  const M = S.M, T = M.U[TOTAL], eqs = equiposAgenda();
+  const M = S.M, eqs = equiposAgenda(), s = M.semanas[M.semAct];
   const estados = eqs.map((eq) => ({ eq, c: compromiso(eq, M.semAct) }));
-  const cargados = estados.filter((x) => x.c?.monto != null);
   const faltan = estados.filter((x) => x.c?.monto == null);
   const acciones = [...eqs, ...CDNS].flatMap((eq) => accionesDe(eq));
-  const vencidas = acciones.filter((a) => a.venc === 'vencida').length;
-  const porVencer = acciones.filter((a) => a.venc === 'por vencer').length;
-  const s = M.semanas[M.semAct];
+  const vencidas = acciones.filter((a) => a.venc === 'vencida').length, porVencer = acciones.filter((a) => a.venc === 'por vencer').length;
+  const nombreTab = Object.fromEntries(TABS.map(([k, t]) => [k, t]));
 
-  const equipoHtml = estados.map(({ eq, c }) => `<a class="agenda-equipo ${c?.monto != null ? 'listo' : 'falta'}" href="#" data-ficha="${esc(eq)}">
-    <span><b>${esc(nom(eq))}</b><small>${c?.monto != null ? `${fC(c.monto)} · ${fN(c.creditos)} créditos${c.validado ? ' · validado' : ''}` : 'Falta cargar compromiso'}</small></span>
-    <span class="etq ${c?.monto != null ? 'ok' : 'warn'}">${c?.monto != null ? 'Listo' : 'Pendiente'}</span>
-  </a>`).join('');
-
-  $('vAgenda').innerHTML = `<div class="agenda-cab">
-    <div><div class="et">Guía de la reunión</div><h2>Agenda 4DX · S${M.semAct}</h2>
-      <p class="muted">${s ? fFecha(s.desde) + ' al ' + fFecha(s.hasta) : ''} · datos al ${fFecha(M.hasta)}</p></div>
-    <div class="agenda-prep ${faltan.length ? 'warn' : 'ok'}"><b>${faltan.length ? `${faltan.length} pendiente${faltan.length === 1 ? '' : 's'}` : 'Todo listo'}</b>
-      <span>${cargados.length} de ${eqs.length} compromisos cargados</span></div>
-  </div>
-  <div class="agenda-resumen">
-    <div><span>MCI Nicaragua</span><b>${fM(T.real)} <small>de ${fM(T.meta)}</small></b><span>${sem(T.cumpl, M.esperado)}</span></div>
-    <div><span>Compromisos S${M.semAct}</span><b>${cargados.length} / ${eqs.length}</b><span>${faltan.length ? 'Hay equipos por completar' : 'Todos los equipos cargaron'}</span></div>
-    <div><span>Acciones</span><b>${vencidas + porVencer}</b><span>${vencidas} vencidas · ${porVencer} por vencer</span></div>
-  </div>
-  <div class="agenda-grid">
-    <div class="caja">
-      <h3>Orden de la reunión</h3>
-      <ol class="agenda-orden">
-        <li><span>1</span><div><b>Abrir y confirmar la semana</b><small>2 min · revisar S${M.semAct}, fecha de corte y equipos pendientes.</small></div></li>
-        <li><span>2</span><div><b>Revisar el MCI Nicaragua</b><small>5 min · real contra meta, debería llevar y semáforo.</small></div></li>
-        <li><span>3</span><div><b>Confirmar compromisos de la semana</b><small>5 min · validar el total y resolver los equipos pendientes.</small></div></li>
-        <li><span>4</span><div><b>Rendir cuentas por equipo</b><small>15 min · revisar avance, hallazgos y compromiso de cada equipo.</small></div></li>
-        <li><span>5</span><div><b>Acciones y cierre</b><small>5 min · acordar responsables, fechas y próximos compromisos.</small></div></li>
-      </ol>
+  $('vAgenda').innerHTML = `<div class="guia">
+    <div class="guia-pasos">
+      <h2>Guía de la reunión 4DX semanal</h2>
+      <p class="guia-intro">10 min por CDN o canal + 10 min de cierre. No es leer números: es explicar el porqué del resultado y comprometerse con la semana.</p>
+      ${PASOS.map((p) => `<div class="paso">
+        <button class="paso-n ${p.color}" data-ir="${p.vista}" title="Ir a ${esc(nombreTab[p.vista])}" aria-label="Paso ${p.n}: ir a ${esc(nombreTab[p.vista])}">${p.n}</button>
+        <div><div class="paso-quien">${esc(p.quien)}</div><h3>${esc(p.titulo)}</h3><p>${esc(p.txt)}</p>
+          <a href="#" class="paso-ir" data-ir="${p.vista}">Ir a ${esc(nombreTab[p.vista])} →</a></div>
+      </div>`).join('')}
     </div>
-    <div class="caja">
-      <h3>Preparación para la reunión</h3>
-      ${faltan.length ? `<p class="agenda-alerta"><b>Faltan ${faltan.length} compromiso${faltan.length === 1 ? '' : 's'} semanal${faltan.length === 1 ? '' : 'es'}:</b> ${faltan.map((x) => esc(nom(x.eq))).join(', ')}.</p>`
-        : '<p class="agenda-alerta ok"><b>Todos los equipos cargaron su compromiso semanal.</b></p>'}
-      <p class="small muted">Los compromisos marcados como pendientes deben cargarse antes de la rendición de cuentas.</p>
-      ${vencidas || porVencer ? `<p class="small"><b>Acciones que requieren atención:</b> ${vencidas} vencidas y ${porVencer} por vencer.</p>` : '<p class="small muted">No hay acciones vencidas ni por vencer.</p>'}
-    </div>
+    <div class="guia-mascota"><img src="img/prestamito_meta.png" alt="Prestamito"><b>¡Apoyándote siempre!</b></div>
   </div>
-  <div class="caja">
-    <h3>Equipos en el orden de la reunión</h3>
-    <div class="agenda-equipos">${equipoHtml}</div>
+  <div class="caja agenda-estado">
+    <h3>Preparación · S${M.semAct} ${s ? `<span class="muted small">${fFecha(s.desde)} al ${fFecha(s.hasta)} · datos al ${fFecha(M.hasta)}</span>` : ''}</h3>
+    ${faltan.length ? `<p class="agenda-alerta"><b>Faltan ${faltan.length} de ${eqs.length} compromisos:</b> ${faltan.map((x) => esc(nom(x.eq))).join(', ')}.</p>`
+      : '<p class="agenda-alerta ok"><b>Todos los equipos cargaron su compromiso semanal.</b></p>'}
+    <p class="small">${vencidas || porVencer ? `<b>Acciones que requieren atención:</b> ${vencidas} vencidas y ${porVencer} por vencer.` : '<span class="muted">No hay acciones vencidas ni por vencer.</span>'}</p>
+    <div class="agenda-equipos">${estados.map(({ eq, c }) => `<a class="agenda-equipo ${c?.monto != null ? 'listo' : 'falta'}" href="#" data-ficha="${esc(eq)}">
+      <span><b>${esc(nom(eq))}</b><small>${c?.monto != null ? `${fC(c.monto)} · ${fN(c.creditos)} créditos${c.validado ? ' · validado' : ''}` : 'Falta cargar compromiso'}</small></span>
+      <span class="etq ${c?.monto != null ? 'ok' : 'warn'}">${c?.monto != null ? 'Listo' : 'Pendiente'}</span></a>`).join('')}</div>
   </div>`;
+  $('vAgenda').querySelectorAll('[data-ir]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.vista = el.dataset.ir; pintar(); window.scrollTo(0, 0); }));
+  $('vAgenda').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar(); }));
+}
 
-  $('vAgenda').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => {
-    e.preventDefault(); S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar();
-  }));
+// Pestañas que se construirán después
+const EN_CONSTRUCCION = {
+  compdia: ['Compromiso del día', 'Aquí cada líder registrará lo que se compromete a formalizar cada día y verá el avance del día y de la semana.'],
+  numeros: ['Números del equipo', 'Aquí se verán los números de cada asesor: colocación, meta, cumplimiento, frecuencia de colocación y ranking.'],
+  cumplimiento: ['Cumplimiento de compromiso', 'Aquí se verá, por equipo, el compromiso de cada semana contra lo logrado, con la validación de Gerencia y el cierre de la semana.'],
+};
+function pintarPendiente(v) {
+  const [t, d] = EN_CONSTRUCCION[v];
+  $('vPend').innerHTML = `<div class="caja en-construccion"><img src="img/prestamito_estrategia.png" alt=""><div><h2>${t}</h2><p>${d}</p><p class="muted small">Esta pestaña está en construcción.</p></div></div>`;
 }
 
 function tarjeta(eq, k) {
