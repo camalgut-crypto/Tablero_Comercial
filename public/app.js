@@ -60,7 +60,7 @@ const ok = (r) => { if (r.error) throw r.error; return r.data; };
 const errMsg = (e) => (e?.message || String(e)).replace(/^.*?ERROR:\s*/, '');
 
 // ------------------------------------------------------------------ estado
-const S = { perfil: null, misEquipos: [], D: null, M: null, vista: 'agenda', ficha: 'Total Nicaragua', medio: '', modo: 'mes', semSel: null };
+const S = { perfil: null, misEquipos: [], D: null, M: null, vista: 'agenda', ficha: 'Total Nicaragua', medio: '', modo: 'mes', semSel: null, ord: {}, medMet: 'formalizados', detAbierto: false };
 const esAdmin = () => S.perfil?.rol === 'admin';
 const esGerencia = () => ['admin', 'gerencia'].includes(S.perfil?.rol);
 const puedeEditar = (eq) => esGerencia() || (S.perfil?.rol === 'editor' && S.misEquipos.includes(eq));
@@ -405,11 +405,137 @@ function pintarMarcador() {
   </div>
   ${sinZona.length ? `<div class="aviso-corp"><b>Corporativo sin zona:</b> ${sinZona.map((p) => `${esc(p.nombre)} (${fM(p.real)})`).join(', ')}. Suma al CDN y al total, pero a ninguna zona.${esAdmin() ? ' Asígnelo en Configuración.' : ''}</div>` : ''}
   <div class="tarjetas">${eqs.map((k) => tarjeta(k.eq, k.c)).join('')}</div>
-  <details class="caja" style="margin-top:14px"><summary><b>Detalle completo por equipo (mes)</b></summary>${tablaResumen([TOTAL, CDN, ...TARJETAS, ...CDNS])}</details>`;
+  ${detalleMarcador()}`;
   $('vMarcador').innerHTML = h;
   $('vMarcador').querySelectorAll('[data-modo]').forEach((b) => (b.onclick = () => { S.modo = b.dataset.modo; pintar(); }));
   $('selSem').onchange = (e) => { S.semSel = +e.target.value; pintar(); };
+  conectarDetalle($('vMarcador'));
   $('vMarcador').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar(); }));
+}
+
+// ------------------------------------------------------------------ detalle del marcador (4 tablas)
+const lbl = (eq) => ({ [TOTAL]: 'Total Nicaragua', [CDN]: 'CDN global', 'Zona 1': 'Total Zona 1', 'Zona 2': 'Total Zona 2' }[eq] || nom(eq));
+// Filas: el primer equipo de cada grupo es su total (queda arriba); el resto se puede ordenar
+const GRUPOS_DET = () => [
+  ['Canales', [TOTAL, ...CANALES]],
+  ['Centros de negocio', [CDN, 'Zona 1', ...ZONAS['Zona 1'], 'Zona 2', ...ZONAS['Zona 2'], CORP]],
+];
+const esSubCdn = (eq) => CDNS.includes(eq) || eq === CORP;
+
+// Asesores activos (HC): con meta en el PPTO, con cédula y sin salida registrada
+function hcDe(eq) {
+  const bases = baseDe(eq), sal = new Set(S.D.sal.map((s) => s.nit));
+  return S.D.metasA.filter((m) => (bases.includes(m.equipo) || (m.equipo === CORP && S.D.corpZonas[m.nit] === eq))
+    && !m.nit.startsWith('SIN NIT') && !sal.has(m.nit)).length;
+}
+function embudoDe(eq) {
+  const bases = baseDe(eq), e = { solicitudes: 0, en_analisis: 0, aprobados_sin_formalizar: 0, tud: 0, rechazados: 0 };
+  for (const r of S.D.emb) if (bases.includes(r.equipo)) for (const k in e) e[k] += +r[k];
+  e.formalizados = S.M.U[eq].creditos;
+  e.aprobados = e.aprobados_sin_formalizar + e.formalizados + e.tud;
+  e.pAprob = e.solicitudes ? e.aprobados / e.solicitudes : null;
+  e.pForm = e.aprobados ? e.formalizados / e.aprobados : null;
+  return e;
+}
+function mediosDe(eq) {
+  const bases = baseDe(eq), m = {};
+  for (const r of S.D.med) if (bases.includes(r.equipo)) {
+    const x = (m[r.medio] ||= { solicitudes: 0, formalizados: 0, monto: 0 });
+    x.solicitudes += +r.solicitudes; x.formalizados += +r.formalizados; x.monto += +r.monto;
+  }
+  return m;
+}
+
+// cols: [{t, v: (eq) => valor para ordenar, h: (eq) => html, num}]
+function tablaDet(id, cols, grupos = GRUPOS_DET()) {
+  const o = S.ord[id];
+  const ordenar = (l) => (o ? [...l].sort((a, b) => {
+    const va = cols[o.c].v(a), vb = cols[o.c].v(b);
+    if (va == null) return 1; if (vb == null) return -1;
+    return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * o.d;
+  }) : l);
+  const fila = (eq, total) => `<tr class="${total ? (eq === TOTAL ? 'tot' : 'subtot') : esSubCdn(eq) && !o ? 'sub' : ''}">
+    <td><a href="#" data-ficha="${esc(eq)}">${esc(lbl(eq))}</a></td>${cols.slice(1).map((c) => `<td class="${c.num === false ? '' : 'num'}">${c.h(eq)}</td>`).join('')}</tr>`;
+  return `<div class="tabla-wrap det-wrap"><table class="t tdet"><thead><tr>${cols.map((c, i) =>
+    `<th class="${i && c.num !== false ? 'num' : ''}" data-ord="${id}:${i}" title="Ordenar">${c.t}<span class="ord">${o?.c === i ? (o.d > 0 ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr></thead>
+    <tbody>${grupos.map(([g, [tot, ...resto]]) => `<tr class="grupo"><td colspan="${cols.length}">${g}</td></tr>${fila(tot, true)}${ordenar(resto).map((e) => fila(e, ['Zona 1', 'Zona 2'].includes(e) && !o)).join('')}`).join('')}</tbody></table></div>`;
+}
+
+function detalleMarcador() {
+  const M = S.M, U = M.U, e = M.esperado;
+  const proy = (eq) => (e ? U[eq].real / e : null);
+  // 1. Colocación del mes
+  const t1 = tablaDet('col', [
+    { t: '', v: lbl },
+    { t: 'Meta mes', v: (q) => U[q].meta, h: (q) => fC(U[q].meta) },
+    { t: 'Real acumulado', v: (q) => U[q].real, h: (q) => fC(U[q].real) },
+    { t: '% alcance', v: (q) => U[q].cumpl, h: (q) => sem(U[q].cumpl, e) },
+    { t: 'Rezago (−) / adelanto (+)', v: (q) => U[q].real - U[q].deberia, h: (q) => dif(U[q].real - U[q].deberia, fC) },
+    { t: 'Proyección cierre', v: proy, h: (q) => fC(proy(q)) },
+    { t: '% proyección', v: (q) => (U[q].meta ? proy(q) / U[q].meta : null), h: (q) => (U[q].meta ? sem(proy(q) / U[q].meta, 1) : '—') },
+    { t: 'Créditos real / meta', v: (q) => U[q].creditos, h: (q) => `${fN(U[q].creditos)} / ${U[q].metaN ? fN(U[q].metaN) : '—'}` },
+    { t: 'HC', v: hcDe, h: (q) => fN(hcDe(q)) },
+  ]);
+  // 2. Semana a semana
+  const sems = Object.values(M.semanas);
+  const espDe = (w) => { const t = M.cal.filter((d) => d.semana === w.semana && d.fecha <= M.hasta).reduce((a, d) => a + d.peso, 0); return w.dh ? t / w.dh : 0; };
+  const celdaSem = (q, w) => {
+    if (w.desde > M.hasta) return '—';
+    const x = U[q].sem[w.semana] || { meta: 0, real: 0 }, p = x.meta ? x.real / x.meta : null, esp = espDe(w);
+    return `<div>${fM(x.real)}</div>${sem(p, esp >= 1 ? 1 : esp)}`;
+  };
+  const t2 = tablaDet('sem', [
+    { t: '', v: lbl },
+    ...sems.map((w) => ({ t: `S${w.semana}<small>${rango(w)}</small>`, v: (q) => U[q].sem[w.semana]?.real ?? null, h: (q) => celdaSem(q, w) })),
+    { t: 'Total mes', v: (q) => U[q].real, h: (q) => `<b>${fM(U[q].real)}</b>` },
+    { t: '% alcance', v: (q) => U[q].cumpl, h: (q) => sem(U[q].cumpl, e) },
+  ]);
+  // 3. Embudo
+  const E = {}; for (const [, l] of GRUPOS_DET()) for (const q of l) E[q] = embudoDe(q);
+  const ref = (q) => (CANALES.includes(q) || q === TOTAL ? E[TOTAL] : E[CDN]);
+  const pct = (q, k) => { const v = E[q][k], r = ref(q)[k]; return v == null ? '—' : `<span class="${[TOTAL, CDN].includes(q) || r == null ? '' : v >= r ? 'pos' : 'neg'}">${fP(v)}</span>`; };
+  const t3 = tablaDet('emb', [
+    { t: '', v: lbl },
+    ...[['Solicitudes', 'solicitudes'], ['Aprobados', 'aprobados'], ['Formalizado', 'formalizados'], ['Aprobado sin formalizar', 'aprobados_sin_formalizar'],
+      ['Pre-análisis', 'en_analisis'], ['TUD', 'tud'], ['Rechazado', 'rechazados']].map(([t, k]) => ({ t, v: (q) => E[q][k], h: (q) => fN(E[q][k]) })),
+    { t: '% aprobación', v: (q) => E[q].pAprob, h: (q) => pct(q, 'pAprob') },
+    { t: '% formalización (s/ aprobados)', v: (q) => E[q].pForm, h: (q) => pct(q, 'pForm') },
+  ]);
+  const sinCanal = S.D.emb.filter((r) => r.equipo === SIN).reduce((a, r) => a + +r.solicitudes, 0);
+  // 4. Medios de captación
+  const colsMed = [TOTAL, ...CANALES, CDN, 'Zona 1', 'Zona 2'], MD = Object.fromEntries(colsMed.map((q) => [q, mediosDe(q)]));
+  const met = S.medMet || 'formalizados';
+  const valor = (q, m) => { const x = MD[q][m]; if (!x) return null; return met === 'conversion' ? (x.solicitudes ? x.formalizados / x.solicitudes : null) : x[met]; };
+  const fmt = (v) => (v == null || v === 0 ? '—' : met === 'monto' ? fC(v) : met === 'conversion' ? fP(v) : fN(v));
+  const o = S.ord.med;
+  const medios = Object.keys(MD[TOTAL]).sort((a, b) => o ? ((o.c === 0 ? a.localeCompare(b) : (valor(colsMed[o.c - 1], a) ?? -1) - (valor(colsMed[o.c - 1], b) ?? -1)) * o.d)
+    : (valor(TOTAL, b) ?? -1) - (valor(TOTAL, a) ?? -1));
+  const t4 = `<div class="tabla-wrap det-wrap" style="max-height:520px"><table class="t tdet"><thead><tr>
+    ${['Medio de captación', ...colsMed.map(lbl)].map((t, i) => `<th class="${i ? 'num' : ''}" data-ord="med:${i}" title="Ordenar">${t}<span class="ord">${o?.c === i ? (o.d > 0 ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr></thead>
+    <tbody>${medios.map((m) => `<tr><td><b>${esc(m)}</b></td>${colsMed.map((q) => `<td class="num">${fmt(valor(q, m))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+
+  const cab = (n, t, extra = '') => `<div class="det-cab"><span class="det-n">${n}</span><h3>${t}</h3><span class="det-nota">${extra}</span></div>`;
+  return `<details class="caja det" id="detMarcador" ${S.detAbierto ? 'open' : ''}><summary><b>Ver detalle: tablas por canal y zona, embudo y medios de captación</b></summary>
+    <section>${cab(1, 'Colocación del mes — meta vs real vs proyección', `Esperado al corte del mes: <b>${fP(e)}</b> · toque un nombre para abrir su ficha`)}${t1}
+      <p class="small muted">HC: asesores con meta en el PPTO del mes, sin contar salidas. Corporativo suma al CDN global y a la zona de cada ejecutivo.</p></section>
+    <section>${cab(2, 'Semana a semana — real vs meta de cada semana', `Semanas pasadas contra 100% · la semana en curso contra lo esperado al corte`)}${t2}
+      <p class="small muted">Cada celda: colocación real de la semana y su % contra la meta de esa semana (meta del mes ÷ días hábiles del mes × días hábiles de la semana).</p></section>
+    <section>${cab(3, 'Embudo del mes por canal y CDN', '% en verde/rojo: arriba o abajo de su referencia (CDN global para CDN y zonas; total para canales)')}${t3}
+      <p class="small muted">Mes actual al corte. Solicitudes por estado desde la bitácora; formalizados desde la colocación. Aprobados = aprobado sin formalizar + formalizado + TUD.
+      ${sinCanal ? `${fN(sinCanal)} solicitudes sin canal en la bitácora (web/bot) suman al total pero a ningún CDN ni canal.` : ''} El embudo de las zonas no incluye a Corporativo (sus solicitudes llegan sumadas por equipo).</p></section>
+    <section>${cab(4, 'Medios de captación por canal y zona — mes', `<select id="selMet">${[['formalizados', 'Formalizados (#)'], ['solicitudes', 'Solicitudes (#)'], ['monto', 'Monto (C$)'], ['conversion', '% conversión']]
+      .map(([k, t]) => `<option value="${k}" ${k === met ? 'selected' : ''}>${t}</option>`).join('')}</select>`)}${t4}
+      <p class="small muted">"SIN MEDIO": solicitudes sin medio registrado en Genesis.</p></section>
+  </details>`;
+}
+function conectarDetalle(cont) {
+  const d = cont.querySelector('#detMarcador'); if (d) d.ontoggle = () => (S.detAbierto = d.open);
+  cont.querySelectorAll('[data-ord]').forEach((th) => (th.onclick = () => {
+    const [id, c] = th.dataset.ord.split(':'), o = S.ord[id];
+    S.ord[id] = o?.c === +c ? (o.d === -1 ? { c: +c, d: 1 } : null) : { c: +c, d: -1 };
+    pintar();
+  }));
+  const sm = cont.querySelector('#selMet'); if (sm) sm.onchange = (e) => { S.medMet = e.target.value; pintar(); };
 }
 
 const equiposAgenda = () => TARJETAS;

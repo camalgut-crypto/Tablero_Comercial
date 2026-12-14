@@ -218,15 +218,15 @@ table.t tr.salio td { color: var(--gris); font-style: italic; }
 .guia { display: grid; grid-template-columns: 1fr 300px; gap: 20px; background: var(--navy); color: #fff; border-radius: 16px; padding: 22px 24px; margin-bottom: 14px; }
 .guia h2 { color: #fff; font-size: 26px; margin: 0 0 4px; }
 .guia-intro { color: rgba(255,255,255,.8); margin: 0 0 8px; }
-.paso { display: grid; grid-template-columns: 56px 1fr; gap: 16px; padding: 16px 0; border-bottom: 1px solid rgba(255,255,255,.12); }
-.paso:last-child { border-bottom: 0; }
+.guia .paso { display: grid; grid-template-columns: 56px 1fr; gap: 16px; padding: 16px 0; border-bottom: 1px solid rgba(255,255,255,.12); }
+.guia .paso:last-child { border-bottom: 0; }
 .paso-n { width: 54px; height: 54px; border-radius: 12px; border: 0; color: #fff; font: 800 24px 'Inter Tight', Arial; cursor: pointer; transition: transform .12s, box-shadow .12s; }
 .paso-n:hover, .paso-n:focus-visible { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,.35); outline: 2px solid #fff; outline-offset: 2px; }
 .paso-n.navy { background: #12306B; } .paso-n.verde { background: var(--verde); } .paso-n.naranja { background: var(--naranja); }
 .paso-n.cielo { background: var(--cielo); } .paso-n.lima { background: var(--lima); }
 .paso-quien { color: var(--lima); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
-.paso h3 { color: #fff; font-size: 19px; margin: 4px 0; }
-.paso p { color: rgba(255,255,255,.82); margin: 0 0 4px; font-size: 15px; }
+.guia .paso h3 { color: #fff; font-size: 19px; margin: 4px 0; }
+.guia .paso p { color: rgba(255,255,255,.82); margin: 0 0 4px; font-size: 15px; }
 .paso-ir { color: #9FD99A; font-size: 13px; font-weight: 700; text-decoration: none; }
 .paso-ir:hover { text-decoration: underline; }
 .guia-mascota { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }
@@ -238,7 +238,33 @@ table.t tr.salio td { color: var(--gris); font-style: italic; }
 @media (max-width: 900px) {
   .guia { grid-template-columns: 1fr; padding: 18px; }
   .guia-mascota { display: none; }
-  .paso { grid-template-columns: 46px 1fr; gap: 12px; }
+  .guia .paso { grid-template-columns: 46px 1fr; gap: 12px; }
   .paso-n { width: 44px; height: 44px; font-size: 20px; }
   .en-construccion { flex-direction: column; text-align: center; }
 }
+
+/* ---------- Marcador: detalle (4 tablas) ---------- */
+.det > summary { color: var(--verde); font-size: 15px; }
+.det section { margin-top: 18px; }
+.det-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.det-cab h3 { margin: 0; font-size: 17px; }
+.det-n { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--navy); color: #fff; font-weight: 800; }
+.det-nota { margin-left: auto; font-size: 12px; color: var(--gris); }
+.det-nota select { width: auto; }
+table.tdet th { background: var(--navy); color: #fff; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; cursor: pointer; user-select: none; vertical-align: bottom; }
+table.tdet th small { display: block; text-transform: none; font-weight: 600; opacity: .8; }
+table.tdet th .ord { margin-left: 4px; opacity: .55; font-size: 10px; }
+.tdet td { white-space: nowrap; }
+.tdet td:first-child, .tdet th:first-child { position: sticky; left: 0; z-index: 1; }
+.tdet td:first-child { background: var(--tarjeta); }
+table.tdet th:first-child { z-index: 2; }
+.tdet td:first-child a { font-weight: 700; text-decoration: none; }
+.tdet tr.grupo td { background: var(--suave); color: var(--cielo); font-weight: 800; text-transform: uppercase; letter-spacing: .04em; font-size: 12px; position: static; }
+.tdet tr.tot td { background: var(--verde); color: #fff; font-weight: 800; }
+.tdet tr.tot td a { color: #fff; }
+.tdet tr.tot .sem { background: rgba(0,0,0,.25); color: #fff; }
+.tdet tr.subtot td { font-weight: 700; background: var(--verde-10); }
+.tdet tr.sub td:first-child { padding-left: 22px; }
+.tdet tr.sub td:first-child a { font-weight: 400; color: var(--texto); }
+.tdet td .sem { margin-top: 2px; }
+.tdet tr.tot .pos, .tdet tr.tot .neg { color: #fff; }
