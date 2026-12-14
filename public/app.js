@@ -123,7 +123,7 @@ $('btnTema').onclick = () => aplicarTema(document.documentElement.dataset.tema =
 
 // ------------------------------------------------------------------ pestañas
 function armarTabs() {
-  const tabs = [['marcador', 'Marcador'], ['ficha', 'Fichas por equipo']];
+  const tabs = [['marcador', 'Marcador'], ['agenda', 'Agenda 4DX'], ['ficha', 'Fichas por equipo']];
   if (esAdmin()) tabs.push(['config', 'Configuración'], ['usuarios', 'Usuarios']);
   $('tabs').innerHTML = tabs.map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('');
   $('tabs').onclick = (e) => { const v = e.target.dataset.v; if (v) { S.vista = v; pintar(); } };
@@ -280,9 +280,9 @@ const etqVenc = (v) => (v ? `<span class="etq ${v === 'vencida' ? 'bad' : 'warn'
 // ------------------------------------------------------------------ pintar
 function pintar() {
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.vista);
-  for (const [v, id] of [['marcador', 'vMarcador'], ['ficha', 'vFicha'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) $(id).hidden = S.vista !== v;
+  for (const [v, id] of [['marcador', 'vMarcador'], ['agenda', 'vAgenda'], ['ficha', 'vFicha'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) $(id).hidden = S.vista !== v;
   if (!S.M) return;
-  ({ marcador: pintarMarcador, ficha: pintarFicha, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
+  ({ marcador: pintarMarcador, agenda: pintarAgenda, ficha: pintarFicha, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
 }
 
 function medidor(real, meta, deberia) {
@@ -321,6 +321,63 @@ function pintarMarcador() {
   h += `<details class="caja" style="margin-top:14px"><summary><b>Detalle completo por equipo</b></summary>${tablaResumen(Object.keys(M.U))}</details>`;
   $('vMarcador').innerHTML = h;
   $('vMarcador').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar(); }));
+}
+
+const equiposAgenda = () => ['Zona 1', 'Zona 2', ...CANALES, ...(corpSinAsignar() ? [CORP] : [])];
+
+function pintarAgenda() {
+  const M = S.M, T = M.U[TOTAL], eqs = equiposAgenda();
+  const estados = eqs.map((eq) => ({ eq, c: compromiso(eq, M.semAct) }));
+  const cargados = estados.filter((x) => x.c?.monto != null);
+  const faltan = estados.filter((x) => x.c?.monto == null);
+  const acciones = [...eqs, ...CDNS].flatMap((eq) => accionesDe(eq));
+  const vencidas = acciones.filter((a) => a.venc === 'vencida').length;
+  const porVencer = acciones.filter((a) => a.venc === 'por vencer').length;
+  const s = M.semanas[M.semAct];
+
+  const equipoHtml = estados.map(({ eq, c }) => `<a class="agenda-equipo ${c?.monto != null ? 'listo' : 'falta'}" href="#" data-ficha="${esc(eq)}">
+    <span><b>${esc(eq)}</b><small>${c?.monto != null ? `${fC(c.monto)} · ${fN(c.creditos)} créditos${c.validado ? ' · validado' : ''}` : 'Falta cargar compromiso'}</small></span>
+    <span class="etq ${c?.monto != null ? 'ok' : 'warn'}">${c?.monto != null ? 'Listo' : 'Pendiente'}</span>
+  </a>`).join('');
+
+  $('vAgenda').innerHTML = `<div class="agenda-cab">
+    <div><div class="et">Guía de la reunión</div><h2>Agenda 4DX · S${M.semAct}</h2>
+      <p class="muted">${s ? fFecha(s.desde) + ' al ' + fFecha(s.hasta) : ''} · datos al ${fFecha(M.hasta)}</p></div>
+    <div class="agenda-prep ${faltan.length ? 'warn' : 'ok'}"><b>${faltan.length ? `${faltan.length} pendiente${faltan.length === 1 ? '' : 's'}` : 'Todo listo'}</b>
+      <span>${cargados.length} de ${eqs.length} compromisos cargados</span></div>
+  </div>
+  <div class="agenda-resumen">
+    <div><span>MCI Nicaragua</span><b>${fM(T.real)} <small>de ${fM(T.meta)}</small></b><span>${sem(T.cumpl, M.esperado)}</span></div>
+    <div><span>Compromisos S${M.semAct}</span><b>${cargados.length} / ${eqs.length}</b><span>${faltan.length ? 'Hay equipos por completar' : 'Todos los equipos cargaron'}</span></div>
+    <div><span>Acciones</span><b>${vencidas + porVencer}</b><span>${vencidas} vencidas · ${porVencer} por vencer</span></div>
+  </div>
+  <div class="agenda-grid">
+    <div class="caja">
+      <h3>Orden de la reunión</h3>
+      <ol class="agenda-orden">
+        <li><span>1</span><div><b>Abrir y confirmar la semana</b><small>2 min · revisar S${M.semAct}, fecha de corte y equipos pendientes.</small></div></li>
+        <li><span>2</span><div><b>Revisar el MCI Nicaragua</b><small>5 min · real contra meta, debería llevar y semáforo.</small></div></li>
+        <li><span>3</span><div><b>Confirmar compromisos de la semana</b><small>5 min · validar el total y resolver los equipos pendientes.</small></div></li>
+        <li><span>4</span><div><b>Rendir cuentas por equipo</b><small>15 min · revisar avance, hallazgos y compromiso de cada equipo.</small></div></li>
+        <li><span>5</span><div><b>Acciones y cierre</b><small>5 min · acordar responsables, fechas y próximos compromisos.</small></div></li>
+      </ol>
+    </div>
+    <div class="caja">
+      <h3>Preparación para la reunión</h3>
+      ${faltan.length ? `<p class="agenda-alerta"><b>Faltan ${faltan.length} compromiso${faltan.length === 1 ? '' : 's'} semanal${faltan.length === 1 ? '' : 'es'}:</b> ${faltan.map((x) => esc(x.eq)).join(', ')}.</p>`
+        : '<p class="agenda-alerta ok"><b>Todos los equipos cargaron su compromiso semanal.</b></p>'}
+      <p class="small muted">Los compromisos marcados como pendientes deben cargarse antes de la rendición de cuentas.</p>
+      ${vencidas || porVencer ? `<p class="small"><b>Acciones que requieren atención:</b> ${vencidas} vencidas y ${porVencer} por vencer.</p>` : '<p class="small muted">No hay acciones vencidas ni por vencer.</p>'}
+    </div>
+  </div>
+  <div class="caja">
+    <h3>Equipos en el orden de la reunión</h3>
+    <div class="agenda-equipos">${equipoHtml}</div>
+  </div>`;
+
+  $('vAgenda').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => {
+    e.preventDefault(); S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar();
+  }));
 }
 
 function tarjeta(eq, sinAsignar) {
