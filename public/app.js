@@ -150,7 +150,8 @@ async function todo(tabla, filtro = (q) => q) {
 async function cargar() {
   $('cargando').hidden = false;
   try {
-    const carga = ok(await sb.from('tc_cargas').select('*').order('id', { ascending: false }).limit(1))[0];
+    // la última carga del mes más reciente (la carga diaria sube también el mes anterior completo)
+    const carga = ok(await sb.from('tc_cargas').select('*').order('mes', { ascending: false }).order('id', { ascending: false }).limit(1))[0];
     if (!carga) { $('cargando').hidden = true; $('aviso').hidden = false; $('aviso').textContent = 'Todavía no hay datos cargados.'; return; }
     const mes = carga.mes;
     const finMes = new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 0)).toISOString().slice(0, 10);
@@ -166,6 +167,7 @@ async function cargar() {
     S.D = { carga, mes, finMes, cal, diario, ases, emb, med, metasA, asignaciones: asig.filter((a) => a.equipo !== CORP), fer, comp, acc, sal, compDia, corpZonas: cfgCorp.find((c) => c.clave === 'corporativo_zonas')?.valor || {},
       corpCob: cfgCorp.find((c) => c.clave === 'corporativo_coberturas')?.valor || [] };
     S.M = modelo(S.D);
+    S.MA = await modeloAnterior();
     $('corte').textContent = `${nombreMes(mes)} · datos al ${fFecha(carga.datos_hasta)}`;
     $('cargando').hidden = true;
     pintar();
@@ -251,6 +253,30 @@ function modelo(D) {
   }
   return { hasta, cal, semDe, dhMes, dhTrans, esperado, semAct, semAnt, mesCerrado, semanas, U, grupos, destino };
 }
+
+// Mes anterior al mismo corte de días hábiles (p. ej. 10 de 22 en diciembre -> los primeros 10 días hábiles de noviembre)
+async function modeloAnterior() {
+  try {
+    const D = S.D, d = new Date(D.mes + 'T12:00:00'); d.setMonth(d.getMonth() - 1);
+    const mes = d.toISOString().slice(0, 8) + '01', fin = sumar(D.mes, -1), entre = (q) => q.gte('fecha', mes).lte('fecha', fin);
+    const [cal, diario, ases, fer] = await Promise.all([todo('tc_calendario', (q) => q.eq('mes', mes)), todo('tc_diario', entre),
+      todo('tc_asesores_dia', entre), todo('tc_feriados', entre)]);
+    if (!cal.length || !diario.length || !S.M.dhTrans) return null;
+    const fv = Object.fromEntries(fer.map((f) => [f.fecha, +f.valor]));
+    let acum = 0, corte = null;
+    for (const c of [...cal].sort((a, b) => (a.fecha < b.fecha ? -1 : 1))) {
+      acum += c.fecha in fv ? fv[c.fecha] : +c.peso; corte = c.fecha;
+      if (acum >= S.M.dhTrans - 1e-9) break;
+    }
+    const M = modelo({ ...D, mes, finMes: fin, carga: { datos_hasta: corte }, cal, fer, metasA: [],
+      diario: diario.filter((r) => r.fecha <= corte), ases: ases.filter((r) => r.fecha <= corte) });
+    return { mes, corte, U: M.U, nombre: MESES[+mes.slice(5, 7) - 1] };
+  } catch (err) { console.warn('Mes anterior no disponible', err); return null; }
+}
+// Variación contra el mes anterior al mismo corte (k: real o creditos)
+const vsAnt = (eq, k = 'real') => { const a = S.MA?.U[eq]?.[k]; return a ? S.M.U[eq][k] / a - 1 : null; };
+const fVs = (v) => (v == null ? '—' : `<span class="${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? '▲' : '▼'} ${fP(Math.abs(v))}</span>`);
+const nomAnt = () => (S.MA ? S.MA.nombre.replace(/^./, (l) => l.toUpperCase()) : '');
 
 const compromiso = (eq, semana) => S.D.comp.find((c) => c.equipo === eq && c.semana === semana);
 const subCdn = () => ['Zona 1', 'Zona 2'];
@@ -379,6 +405,7 @@ function pintarMarcador() {
         ${medidor(T.real, T.meta, T.deberia, T.esperado)}
         <div class="lin">Debería llevar <b>${fM(T.deberia)}</b> (${fP(T.esperado)}) · ${dif(T.dif, fM)}</div>
         <div class="sub">${T.proy != null ? `Proyección ${fM(T.proy)} (${fP(T.proy / T.meta)})` : ''}${T.porDia != null ? ` · Necesitamos ${fM(T.porDia)} por día hábil` : ''}</div>
+        ${!esSem && S.MA ? `<div class="lin" title="${esc(nomAnt())} al ${fFecha(S.MA.corte)}: ${fM(S.MA.U[TOTAL].real)}">${fVs(vsAnt(TOTAL))} vs ${nomAnt()} <span class="sub">(mismo corte: ${fM(S.MA.U[TOTAL].real)})</span></div>` : ''}
       </div>
       <div class="medida">
         <div class="cab"><span class="et">Medida de resultado 2 · Volumen</span>${sem(T.cumplN, T.esperado)}</div>
@@ -387,6 +414,7 @@ function pintarMarcador() {
         ${medidor(T.creditos, T.metaN, T.deberiaN, T.esperado)}
         <div class="lin">Debería llevar <b>${fN(T.deberiaN)}</b> créditos (${fP(T.esperado)}) · ${dif(T.difN, fN)}</div>
         <div class="sub">${T.proyN != null ? `Proyección ${fN(T.proyN)} (${fP(T.proyN / T.metaN)})` : ''}${T.faltaN ? ` · Faltan ${fN(T.faltaN)} créditos${T.porDiaN != null ? ` (${fN(T.porDiaN)} por día hábil)` : ''}` : ''}</div>
+        ${!esSem && S.MA ? `<div class="lin">${fVs(vsAnt(TOTAL, 'creditos'))} vs ${nomAnt()} <span class="sub">(mismo corte: ${fN(S.MA.U[TOTAL].creditos)} créditos)</span></div>` : ''}
       </div>
       <div class="medida">
         <div class="cab"><span class="et">Equipos en verde</span></div>
@@ -490,6 +518,7 @@ function colsColocacion() {
     { t: '% proyección', v: (q) => (U[q].meta ? proy(q) / U[q].meta : null), h: (q) => (U[q].meta ? sem(proy(q) / U[q].meta, 1) : '—') },
     { t: 'Créditos real / meta', v: (q) => U[q].creditos, h: (q) => `${fN(U[q].creditos)} / ${U[q].metaN ? fN(U[q].metaN) : '—'}` },
     { t: 'HC', v: hcDe, h: (q) => fN(hcDe(q)) },
+    ...(S.MA ? [{ t: `vs ${nomAnt()} (mismo corte)`, v: (q) => vsAnt(q), h: (q) => `${fVs(vsAnt(q))}<small class="muted"> ${fM(S.MA.U[q]?.real)}</small>` }] : []),
   ];
 }
 
@@ -644,7 +673,8 @@ function tarjeta(eq, k) {
     <div class="t-medida"><div class="et">Monto</div>
       <div class="real">${fM(k.real)} <small>de ${fM(k.meta)}</small></div>
       ${medidor(k.real, k.meta, k.deberia, k.esperado)}
-      <div class="linea muted"><span>Debería ${fM(k.deberia)} (${fP(k.esperado, 0)})</span>${dif(k.dif, fM)}</div></div>
+      <div class="linea muted"><span>Debería ${fM(k.deberia)} (${fP(k.esperado, 0)})</span>${dif(k.dif, fM)}</div>
+      ${S.modo !== 'semana' && S.MA ? `<div class="linea muted"><span>vs ${nomAnt()} (mismo corte: ${fM(S.MA.U[eq].real)})</span>${fVs(vsAnt(eq))}</div>` : ''}</div>
     <div class="t-medida"><div class="et">Volumen ${k.metaN ? sem(k.cumplN, k.esperado) : ''}</div>
       <div class="real">${fN(k.creditos)} <small>de ${k.metaN ? fN(k.metaN) : '—'} créditos</small></div>
       ${medidor(k.creditos, k.metaN, k.deberiaN, k.esperado)}
