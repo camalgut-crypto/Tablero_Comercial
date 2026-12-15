@@ -714,8 +714,12 @@ function tablaResumen(eqs) {
 function pintarFicha() {
   const M = S.M, eq = S.ficha, x = M.U[eq];
   const opciones = Object.keys(M.U).filter((e) => M.U[e].meta || M.U[e].real || TARJETAS.includes(e));
-  let h = `<div class="fila" style="margin-bottom:12px"><select id="selFicha" style="max-width:280px">${opciones.map((e) => `<option ${e === eq ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
-    <span class="muted small">${puedeEditar(eq) ? 'Puede editar esta ficha' : 'Solo lectura'}</span></div>
+  const i = opciones.indexOf(eq), ir = (d) => opciones[(i + d + opciones.length) % opciones.length];
+  let h = `<div class="fb-nav"><button type="button" class="btn lin" data-ficha="${esc(ir(-1))}" title="${esc(ir(-1))}" aria-label="Equipo anterior">◀</button>
+      <select id="selFicha">${opciones.map((e) => `<option value="${esc(e)}" ${e === eq ? 'selected' : ''}>${puedeEditar(e) ? '✎ ' : ''}${esc(e)}${tipoEq(e) ? ' — ' + tipoEq(e) : ''}</option>`).join('')}</select>
+      <button type="button" class="btn lin" data-ficha="${esc(ir(1))}" title="${esc(ir(1))}" aria-label="Equipo siguiente">▶</button>
+      <span class="fb-permiso ${puedeEditar(eq) ? 'si' : ''}">${puedeEditar(eq) ? '✎ Puede llenar esta ficha' : '👁 Solo lectura: no tiene asignada esta ficha'}</span></div>
+    ${bandaFicha(eq)}
     <div class="kpis">
       <div class="kpi"><div class="et">Real del mes</div><div class="cifra">${fM(x.real)}</div><div class="small">de ${fC(x.meta)} · ${sem(x.cumpl, M.esperado)}</div></div>
       <div class="kpi"><div class="et">Debería llevar (${fP(M.esperado, 0)})</div><div class="cifra">${fM(x.deberia)}</div><div class="small">a la fecha ${semF(x)}</div></div>
@@ -724,6 +728,7 @@ function pintarFicha() {
       <div class="kpi"><div class="et">Ticket promedio</div><div class="cifra">${fC(x.ticket)}</div></div>
     </div>
     <div class="dos"><div>${cajaCompromiso(eq)}</div><div>${cajaSemanas(eq)}</div></div>
+    ${cajaMciSemana(eq)}
     ${cajaDia(eq)}
     ${eq.startsWith('Zona') ? `<div class="caja"><h3>CDN de ${esc(eq)}</h3>${tablaResumen(CDNS.filter((e) => zonaDe(e) === eq))}${hallazgosCdn(eq)}</div>` : ''}
     ${[TOTAL, CDN].includes(eq) ? `<div class="caja"><h3>Equipos</h3><p class="small muted">Use ▸ en CDN global y en cada zona para ver su detalle.</p>${tablaDet('fic', colsColocacion(), eq === CDN ? ['cdn'] : ['canales', 'cdn'])}</div>` : ''}
@@ -733,8 +738,146 @@ function pintarFicha() {
   $('vFicha').innerHTML = h;
   $('selFicha').onchange = (e) => { S.ficha = e.target.value; pintar(); };
   $('vFicha').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; pintar(); }));
-  conectarCompromiso(eq); conectarAcciones(eq); conectarDia(); conectarDetalle($('vFicha'));
+  conectarCompromiso(eq); conectarAcciones(eq); conectarDia(); conectarDetalle($('vFicha')); conectarBanda(eq);
   const sm = $('selMedio'); if (sm) sm.onchange = (e) => { S.medio = e.target.value; pintar(); };
+}
+
+// ------------------------------------------------------------------ ficha: banda del equipo y MCI semanal
+const tipoEq = (e) => (CANALES.includes(e) ? 'Canal' : CDNS.includes(e) ? 'CDN' : e in ZONAS ? 'Zona' : e === CORP ? 'Corporativo'
+  : e === CDN ? 'CDN global' : e === TOTAL ? 'País' : '');
+const fN1 = (v) => (v == null || !isFinite(v) ? '—' : (Math.round(v * 10) / 10).toLocaleString('es-NI'));
+// Ranking (como el tablero 4DX de referencia): CDN contra CDN, zona contra zona, y los canales con el CDN global
+const PARES = [CDNS, Object.keys(ZONAS), [CDN, ...CANALES]];
+const paresDe = (e) => PARES.find((p) => p.includes(e)) || null;
+function rankDe(eq, valor) {
+  const p = paresDe(eq); if (!p || p.length < 2) return null;
+  const l = p.map((e) => valor(e)), mio = valor(eq);
+  if (mio == null || !isFinite(mio)) return null;
+  const v = l.filter((x) => x != null && isFinite(x));
+  return { pos: 1 + v.filter((x) => x > mio + 1e-12).length, de: v.length };
+}
+// Una semana de un equipo: meta, real y créditos, meta de créditos (meta del mes × días hábiles de la semana) y lo esperado al corte
+function semanaDe(eq, s) {
+  const M = S.M, x = M.U[eq], w = x.sem[s] || { meta: 0, real: 0, creditos: 0 }, sm = M.semanas[s];
+  const dhT = M.cal.filter((d) => d.semana === s && d.fecha <= M.hasta).reduce((a, d) => a + d.peso, 0);
+  return { ...w, metaN: M.dhMes && sm ? (x.metaN * sm.dh) / M.dhMes : 0, esperado: sm?.dh ? dhT / sm.dh : 0, sm };
+}
+// Compromiso de la semana armado con el compromiso del día: suma de cada día hábil de la semana de los equipos que lo cargan.
+// real / realN: lo colocado solo en esos equipos y días (mismo criterio que "Semana: real de lo comprometido" del compromiso del día)
+function compDiaSemana(eq, s) {
+  const M = S.M, dias = new Set(M.cal.filter((c) => c.semana === s && c.peso > 0).map((c) => c.fecha)), eqs = hojas(eq);
+  let monto = 0, creditos = 0, n = 0, conN = 0, real = 0, realN = 0;
+  for (const r of S.D.compDia) if (dias.has(r.fecha) && eqs.includes(r.equipo) && r.monto != null) {
+    const d = r.fecha <= M.hasta ? M.U[r.equipo]?.dias[r.fecha] : null;
+    monto += +r.monto; real += d?.real || 0; n++;
+    if (r.creditos != null) { creditos += +r.creditos; realN += d?.creditos || 0; conN++; }
+  }
+  return n ? { monto, creditos: conN ? creditos : null, real, realN, n, de: dias.size * eqs.length, dias: dias.size, eqs: eqs.length } : null;
+}
+
+function bandaFicha(eq) {
+  const M = S.M, x = M.U[eq], ss = M.semAct, c = compromiso(eq, ss), propio = ![TOTAL, CDN].includes(eq);
+  let valid = '';
+  if (propio && c?.monto != null) valid = `<span class="fb-chip ${c.validado ? 'ok' : ''}">${c.validado ? '✓ Validada' : 'Sin validar'}</span>
+    ${esGerencia() ? `<button type="button" class="fb-validar" id="btnValidarFicha">${c.validado ? 'Quitar validación' : '✓ Validar ficha'}</button>` : ''}`;
+  else if (propio) valid = `<span class="fb-chip" title="Se valida el compromiso semanal que carga el equipo">Sin compromiso S${ss}</span>`;
+  const grupo = paresDe(eq) === CDNS ? 'los CDN' : eq in ZONAS ? 'las zonas' : 'los canales y el CDN global';
+  const rk = (t, r) => {
+    if (!r) return '';
+    const ico = ['🥇', '🥈', '🥉'][r.pos - 1] || (r.pos === r.de ? '🔻' : '');
+    return `<span class="fb-rank" title="Posición entre ${grupo} (${r.de})">${ico ? `<span aria-hidden="true">${ico}</span> ` : ''}${r.pos}° de ${r.de} · ${t}</span>`;
+  };
+  const ranks = paresDe(eq) ? [
+    rk('alcance del mes', rankDe(eq, (e) => M.U[e].cumpl)),
+    rk('semana', rankDe(eq, (e) => { const w = M.U[e].sem[ss]; return w?.meta ? w.real / w.meta : null; })),
+    rk('aprobación', rankDe(eq, (e) => embudoDe(e).pAprob)),
+    rk('formalización', rankDe(eq, (e) => embudoDe(e).pForm)),
+  ].join('') : '';
+  const ant = S.MA?.U[eq];
+  const vs = ant?.real ? `<span class="fb-chip" title="${esc(nomAnt())} hasta el ${fFecha(S.MA.corte)}">vs ${nomAnt()} al mismo corte: ${fC(ant.real)} → ${fC(x.real)} · ${fVs(vsAnt(eq))}</span>` : '';
+  return `<div class="fb fb-${semaforo(x.cumpl, M.esperado)}">
+    <div class="fb-fila"><h2>${esc(nom(eq))}</h2>
+      ${tipoEq(eq) ? `<span class="fb-chip">${tipoEq(eq)}</span>` : ''}
+      <span class="fb-chip" title="Asesores activos con meta en el PPTO">HC ${fN(hcDe(eq))}</span>
+      <span class="fb-chip">Ticket prom. ${fC(x.ticket)}</span>
+      <span class="fb-chip" title="Lo que falta para la meta del mes ÷ días hábiles que quedan">Meta diaria necesaria ${fC(x.pendDiario)}</span>
+      ${valid}</div>
+    ${ranks || vs ? `<div class="fb-fila">${ranks}${vs}</div>` : ''}
+  </div>`;
+}
+
+function cajaMciSemana(eq) {
+  const M = S.M, x = M.U[eq], ss = M.semAct, w = semanaDe(eq, ss), cd = compDiaSemana(eq, ss), e = M.esperado;
+  const resta = M.dhMes - M.dhTrans, faltaN = Math.max(x.metaN - x.creditos, 0);
+  const filas = [
+    { t: 'Colocación (C$)', f: fC, fs: fC, meta: w.meta, real: w.real, comp: cd?.monto ?? null, rc: cd?.real ?? 0, metaMes: x.meta, acum: x.real, deb: x.deberia, falta: x.falta, porDia: x.pendDiario },
+    { t: '# Créditos colocados', f: fN, fs: fN1, meta: w.metaN, real: w.creditos, comp: cd?.creditos ?? null, rc: cd?.realN ?? 0, metaMes: x.metaN, acum: x.creditos, deb: x.deberiaN, falta: faltaN, porDia: resta > 0 ? faltaN / resta : null },
+  ].map((r) => `<tr><td data-et="Indicador">${r.t}</td>
+      <td class="num" data-et="Meta sem.">${r.meta ? r.fs(r.meta) : '—'}</td>
+      <td class="num" data-et="Real sem.">${r.f(r.real)}</td>
+      <td class="num" data-et="% cumpl. sem.">${r.meta ? sem(r.real / r.meta, w.esperado) : '—'}</td>
+      <td class="num c" data-et="Compromiso">${r.comp != null ? r.f(r.comp) : '—'}</td>
+      <td class="num c" data-et="% compromiso">${r.comp ? sem(r.rc / r.comp, w.esperado) : '—'}</td>
+      <td class="num" data-et="Falta p/ compromiso">${r.comp == null ? '—' : r.rc >= r.comp ? '<span class="pos">✓ cumplido</span>' : r.f(r.comp - r.rc)}</td>
+      <td class="num" data-et="Falta sem.">${!r.meta ? '—' : r.real >= r.meta ? '<span class="pos">✓ cumplida</span>' : r.fs(r.meta - r.real)}</td>
+      <td class="num" data-et="Meta mes">${r.metaMes ? r.f(r.metaMes) : '—'}</td>
+      <td class="num" data-et="Acum. mes">${r.f(r.acum)}</td>
+      <td class="num" data-et="% alcance mes">${r.metaMes ? sem(r.acum / r.metaMes, e) : '—'}</td>
+      <td class="num" data-et="Proyec. cierre">${e ? `${r.f(r.acum / e)}${r.metaMes ? ` <span class="muted small">(${fP(r.acum / e / r.metaMes, 0)})</span>` : ''}` : '—'}</td>
+      <td class="num" data-et="Falta mes">${r.metaMes ? r.f(r.falta) : '—'}</td></tr>`).join('');
+  const sa = M.semAnt >= 1 && M.semAnt !== ss ? M.semAnt : null, wa = sa ? semanaDe(eq, sa) : null, ca = sa ? compDiaSemana(eq, sa) : null;
+  const cs = compromisoDe(eq, ss);
+  return `<div class="caja" id="mciSem">
+    <div class="fm-cab"><h3>MCI — meta semanal (foco) y control mensual <span class="muted small">S${ss} · ${rango(w.sm)}</span></h3>
+      <div class="der"><span>Debería llevar: semana <b>${fP(w.esperado)}</b> (${fM(w.meta * w.esperado)}) · mes <b>${fP(e)}</b> (${fM(x.deberia)} · ${fN(x.deberiaN)} créditos)</span>
+        <button type="button" class="btn lin mini" data-foto="mciSem" data-html2canvas-ignore title="Descargar esta tabla como imagen">📷 Foto</button></div></div>
+    <div class="tabla-wrap"><table class="t resp fm"><thead><tr><th>Indicador</th><th class="num">Meta sem.</th><th class="num">Real sem.</th><th class="num">% cumpl. sem.</th>
+      <th class="num c" title="Suma del compromiso del día de cada día hábil de la semana">Compromiso Σ días</th><th class="num c">% compromiso</th><th class="num">Falta p/ compromiso</th>
+      <th class="num">Falta sem.</th><th class="num">Meta mes</th><th class="num">Acum. mes</th><th class="num">% alcance mes</th>
+      <th class="num">Proyec. cierre</th><th class="num">Falta mes</th></tr></thead><tbody>${filas}</tbody></table></div>
+    <p class="small muted">Compromiso = suma del compromiso del día de la S${ss}${cd ? `: ${cd.n} de ${cd.de} cargados (${cd.eqs > 1 ? `${cd.eqs} equipos × ` : ''}${cd.dias} días hábiles)` : ': todavía no se ha cargado ninguno'}.
+      Sale de lo que cada equipo carga en <b>Compromiso del día</b>. El % y lo que falta del compromiso cuentan solo lo colocado por los equipos en los días que se comprometieron.${cs?.monto != null ? ` Compromiso semanal declarado: ${fC(cs.monto)}${cd ? ` (${cd.monto >= cs.monto ? 'los días suman ' + fC(cd.monto - cs.monto) + ' más' : 'faltan ' + fC(cs.monto - cd.monto) + ' en los días'})` : ''}.` : ''}
+      Los % de la semana se pintan contra lo esperado al corte de la semana; el % de alcance, contra lo esperado del mes.</p>
+    ${sa ? `<div class="fm-ant"><b>Semana anterior (S${sa} · ${rango(wa.sm)})</b>
+      ${ca ? `<span>Compromiso ${fC(ca.monto)} · real ${fC(ca.real)}</span> ${sem(ca.monto ? ca.real / ca.monto : null, 1)} <span>${ca.real >= ca.monto ? '✔ cumplió' : '✘ no cumplió'}</span>
+        ${ca.eqs > 1 ? `<span class="muted small">(real de los equipos y días comprometidos; real de la semana ${fC(wa.real)})</span>` : ''}` : `<span class="muted">No se registró compromiso · real ${fC(wa.real)}</span>`}
+      ${wa.meta ? `<span>· meta ${fC(wa.meta)}</span> ${sem(wa.real / wa.meta, 1)} <span>de la meta</span>` : ''}</div>` : ''}
+  </div>`;
+}
+
+async function validarCompromiso(eq) {
+  const M = S.M, c = compromiso(eq, M.semAct);
+  if (!c) return;
+  try {
+    ok(await sb.from('tc_compromisos_semana').update({ validado: !c.validado }).match({ mes: S.D.mes, semana: M.semAct, equipo: eq }));
+    toast(c.validado ? 'Validación quitada' : 'Compromiso validado'); await cargar();
+  } catch (err) { toast('Error: ' + errMsg(err), 5000); }
+}
+
+// Foto: descarga la caja como PNG (html2canvas se carga solo cuando se usa)
+async function foto(id, nombre) {
+  try {
+    if (!window.html2canvas) await new Promise((listo, mal) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';
+      s.onload = listo; s.onerror = () => mal(new Error('no se pudo cargar el generador de imágenes')); document.head.appendChild(s);
+    });
+    const el = $(id), ancho = Math.max(el.scrollWidth, ...[...el.querySelectorAll('table')].map((t) => t.scrollWidth + 40));
+    const c = await window.html2canvas(el, { backgroundColor: getComputedStyle(document.body).backgroundColor, scale: 2, windowWidth: ancho + 100,
+      onclone: (doc) => { const k = doc.getElementById(id); k.style.width = ancho + 'px'; k.querySelectorAll('.tabla-wrap').forEach((w) => { w.style.overflow = 'visible'; w.style.maxHeight = 'none'; }); } });
+    const archivo = '4DX_' + nombre.replace(/[^\wáéíóúñÁÉÍÓÚÑ.\-]+/g, '_') + '.png';
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const file = new File([blob], archivo, { type: 'image/png' });
+    if (navigator.canShare?.({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) { await navigator.share({ files: [file], title: 'Tablero 4DX' }); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = archivo; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800);
+    toast('Imagen descargada: lista para WhatsApp');
+  } catch (err) { if (err?.name !== 'AbortError') toast('No se pudo tomar la foto: ' + errMsg(err), 5000); }
+}
+
+function conectarBanda(eq) {
+  const b = $('btnValidarFicha'); if (b) b.onclick = () => validarCompromiso(eq);
+  $('vFicha').querySelectorAll('[data-foto]').forEach((el) => (el.onclick = () => foto(el.dataset.foto, `MCI_${eq}_S${S.M.semAct}_${S.M.hasta}`)));
 }
 
 const equiposDe = (eq) => {
@@ -794,11 +937,7 @@ function conectarCompromiso(eq) {
     } catch (err) { toast('No se guardó: ' + errMsg(err), 5000); }
   };
   const bv = $('btnValidar');
-  if (bv) bv.onclick = async () => {
-    const c = compromiso(eq, M.semAct);
-    try { ok(await sb.from('tc_compromisos_semana').update({ validado: !c.validado }).match({ mes: S.D.mes, semana: M.semAct, equipo: eq })); toast(c.validado ? 'Validación quitada' : 'Compromiso validado'); await cargar(); }
-    catch (err) { toast('Error: ' + errMsg(err), 5000); }
-  };
+  if (bv) bv.onclick = () => validarCompromiso(eq);
 }
 
 // ------------------------------------------------------------------ compromiso del día
