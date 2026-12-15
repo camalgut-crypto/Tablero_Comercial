@@ -301,3 +301,32 @@ table.fm td { padding: 10px; font-size: 14px; }
 table.fm td:first-child { font-weight: 800; white-space: nowrap; }
 .fm-ant { margin-top: 10px; background: var(--suave); border-radius: 10px; padding: 10px 14px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 @media (max-width: 700px) { .fb h2 { font-size: 21px; width: 100%; } .fb-nav select { min-width: 0; flex: 1; } }
+
+/* ---------- Pestaña Compromiso del día ---------- */
+.dia-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.dia-bar input[type=date] { width: auto; font-weight: 700; }
+.dia-tot { font-size: 13px; color: var(--gris); margin-left: 6px; }
+.dia-tot b { color: var(--texto); font: 800 16px 'Inter Tight', Arial, sans-serif; }
+.aviso-dia { background: var(--warn-bg); color: var(--warn); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; font-size: 13px; font-weight: 700; }
+table.tdia td { vertical-align: middle; }
+table.tdia td.edit { background: rgba(242,194,12,.10); }
+table.tdia tr.zona td { background: var(--suave); color: var(--cielo); font-weight: 800; text-transform: uppercase; font-size: 12.5px; letter-spacing: .03em; padding: 9px 10px; }
+table.tdia tr.sub td { font-weight: 800; background: var(--suave); }
+table.tdia tr.tot td, table.tdia tr.tot td.edit { background: var(--navy); color: #fff; font-weight: 800; }
+table.tdia tr.tot .muted { color: rgba(255,255,255,.75); }
+[data-tema="oscuro"] table.tdia tr.tot td { background: #2F4A7A; }
+table.tdia .cd-in { width: 120px; text-align: right; font-weight: 700; font-size: 14px; border: 2px solid var(--amarillo); border-radius: 8px; padding: 6px 8px; }
+table.tdia .cd-in.q { width: 64px; }
+table.tdia .cd-com { min-width: 240px; font-size: 13px; }
+table.tdia .cd-in:focus, table.tdia .cd-com:focus { outline: 3px solid rgba(75,157,69,.35); border-color: var(--verde); }
+table.tdia td.ancho { min-width: 250px; }
+table.tdia td.estado { min-width: 90px; white-space: nowrap; }
+table.tdia td.estado span { display: block; }
+@media (max-width: 700px) {
+  .dia-bar input[type=date] { flex: 1; } .dia-tot { flex-basis: 100%; margin-left: 0; }
+  table.tdia .cd-in, table.tdia .cd-in.q, table.tdia .cd-com { width: 100%; min-width: 0; }
+  table.tdia td.ancho { min-width: 0; }
+}
+table.tdia.sxs td .c2 { display: block; font-size: 12px; color: var(--gris); margin-bottom: 2px; }
+table.tdia.sxs td .sem { font-size: 12px; }
+table.tdia tr.tot td .c2 { color: rgba(255,255,255,.8); }

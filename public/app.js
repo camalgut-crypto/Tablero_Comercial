@@ -874,7 +874,7 @@ async function foto(id, nombre) {
 }
 
 function conectarBanda(eq) {
-  $('vFicha').querySelectorAll('[data-vista]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.compdiaEq = eq; S.vista = el.dataset.vista; pintar(); }));
+  $('vFicha').querySelectorAll('[data-vista]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.vista = el.dataset.vista; pintar(); }));
   const b = $('btnValidarFicha'); if (b) b.onclick = () => validarCompromiso(eq);
   $('vFicha').querySelectorAll('[data-foto]').forEach((el) => (el.onclick = () => foto(el.dataset.foto, `MCI_${eq}_S${S.M.semAct}_${S.M.hasta}`)));
 }
@@ -945,85 +945,193 @@ function hojas(eq) {
   const todas = [...CDNS, CORP, ...CANALES];
   if (todas.includes(eq)) return [eq];
   if (eq === TOTAL) return todas;
-  if (eq === CDN) return CDNS;
+  if (eq === CDN) return [...CDNS, CORP];
   if (eq in ZONAS) return CDNS.filter((e) => zonaDe(e) === eq);
   return [eq];
 }
 
-function cajaDia(eq) {
-  const M = S.M, hoy = hoyManagua();
-  const habiles = M.cal.filter((c) => c.peso > 0).map((c) => c.fecha);
-  if (!S.dia || !habiles.includes(S.dia)) S.dia = habiles.find((f) => f >= hoy) || habiles[habiles.length - 1];
-  const semana = M.semDe[S.dia];
-  const diasSem = M.cal.filter((c) => c.semana === semana && c.peso > 0).map((c) => c.fecha);
-  const eqs = hojas(eq), pasado = S.dia < hoy;
-  const cd = (f, e) => S.D.compDia.find((r) => r.fecha === f && r.equipo === e);
-  const realDia = (f, e) => (f <= M.hasta ? M.U[e]?.dias[f] || { real: 0, creditos: 0 } : null);
-  const filas = eqs.map((e) => {
-    const c = cd(S.dia, e) || {}, r = realDia(S.dia, e), ed = puedeEditarDia(e) && (!pasado || esGerencia());
-    const est = c.monto == null ? '<span class="etq">sin compromiso</span>'
-      : !r ? '<span class="etq">pendiente</span>'
-      : r.real >= +c.monto ? '<span class="etq ok">✓ cumplió</span>' : '<span class="etq bad">✗ no cumplió</span>';
-    let cs = 0, rs = 0, n = 0; // avance de la semana: días ya con datos que tienen compromiso
-    for (const f of diasSem) { const k = cd(f, e), rr = realDia(f, e); if (k && k.monto != null && rr) { cs += +k.monto; rs += rr.real; n++; } }
-    return `<tr data-eq="${esc(e)}"><td data-et="Equipo">${eqs.length > 1 ? `<a href="#" data-ficha="${esc(e)}">${esc(e)}</a>` : esc(e)}</td>
-      <td data-et="Compromiso C$"><input class="dM" type="number" min="0" step="100" value="${c.monto ?? ''}" ${ed ? '' : 'disabled'} style="min-width:110px"></td>
-      <td data-et="# créditos"><input class="dN" type="number" min="0" step="1" value="${c.creditos ?? ''}" ${ed ? '' : 'disabled'} style="min-width:64px"></td>
-      <td data-et="Comentario"><input class="dC" maxlength="200" value="${esc(c.comentario)}" ${ed ? '' : 'disabled'} style="min-width:160px"></td>
-      <td class="num" data-et="Real del día">${r ? fC(r.real) + ' · ' + fN(r.creditos) : '—'}</td><td data-et="Estado">${est}</td>
-      <td class="num" data-et="Semana">${n ? `${fM(rs)} de ${fM(cs)} · ${fP(rs / cs, 0)}` : '—'}</td>
-      <td>${ed ? '<button type="button" class="btn mini dG">Guardar</button>' : ''}</td></tr>`;
-  }).join('');
-  let total = '';
-  if (eqs.length > 1) {
-    const comp = eqs.map((e) => [e, cd(S.dia, e)]).filter(([, c]) => c && c.monto != null);
-    const sc = comp.reduce((t, [, c]) => t + +c.monto, 0);
-    const rc = comp.reduce((t, [e]) => t + (realDia(S.dia, e)?.real || 0), 0);
-    const cumplieron = comp.filter(([e, c]) => { const r = realDia(S.dia, e); return r && r.real >= +c.monto; }).length;
-    total = `<p class="small"><b>Total del día:</b> compromiso ${fC(sc)}${S.dia <= M.hasta && comp.length ? ` · real de los que se comprometieron ${fC(rc)} · ${fP(sc ? rc / sc : null, 0)} · cumplieron ${cumplieron} de ${comp.length}` : ''}
-      ${comp.length < eqs.length ? ` <span class="etq warn">incompleto · ${comp.length} de ${eqs.length}</span>` : ''}</p>`;
-  }
-  const nd = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
-  const ant = M.cal.filter((c) => c.semana === semana - 1 && c.peso > 0).map((c) => c.fecha).pop();
-  const sig = M.cal.filter((c) => c.semana === semana + 1 && c.peso > 0).map((c) => c.fecha)[0];
-  return `<div class="caja"><h3>Compromiso del día · S${semana}</h3>
-    <div class="fila" style="margin-bottom:8px">${ant ? `<button type="button" class="btn lin mini" data-dia="${ant}">◀ S${semana - 1}</button>` : ''}
-      ${diasSem.map((f) => `<button type="button" class="btn ${f === S.dia ? '' : 'lin'} mini" data-dia="${f}">${nd[dia(f)]} ${f.slice(8)}${f === hoy ? ' · hoy' : ''}</button>`).join('')}
-      ${sig ? `<button type="button" class="btn lin mini" data-dia="${sig}">S${semana + 1} ▶</button>` : ''}</div>
-    <p class="small muted">${fFecha(S.dia)} · ${S.dia > M.hasta ? 'todavía sin datos de colocación para este día' : 'real del día según la última carga'}${pasado && !esGerencia() ? ' · día pasado: solo Gerencia puede corregirlo' : ''}.
-      ${eqs.length > 1 ? 'El % agregado solo cuenta a los equipos que se comprometieron.' : ''}</p>
-    <div class="tabla-wrap"><table class="t resp"><thead><tr><th>Equipo</th><th>Compromiso C$</th><th>#</th><th>Comentario</th><th class="num">Real del día</th><th>Estado</th>
-    <th class="num">Semana: real de lo comprometido</th><th></th></tr></thead><tbody>${filas}</tbody></table></div>${total}</div>`;
+// ------------------------------------------------------------------ pestaña Compromiso del día
+// Cada líder pone cuánto va a formalizar cada día; se guarda solo. Zonas, CDN global y total suman a sus equipos.
+const NDIA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+const cdDe = (f, e) => S.D.compDia.find((r) => r.fecha === f && r.equipo === e);
+function sumaDia(f, eq) {
+  const hs = hojas(eq); let monto = 0, creditos = 0, n = 0;
+  for (const h of hs) { const r = cdDe(f, h); if (r?.monto != null) { monto += +r.monto; creditos += +(r.creditos || 0); n++; } }
+  return { monto, creditos, n, de: hs.length };
 }
+// real solo de los equipos que se comprometieron ese día (compara peras con peras)
+const realComp = (f, eq) => (f > S.M.hasta ? null : hojas(eq).filter((h) => cdDe(f, h)?.monto != null).reduce((a, h) => a + (S.M.U[h]?.dias[f]?.real || 0), 0));
+const esHoja = (e) => hojas(e).length === 1 && hojas(e)[0] === e;
+const soloNum = (v) => { const d = String(v ?? '').replace(/\D/g, ''); return d === '' ? null : +d; };
+const ddmm = (f) => f.slice(8, 10) + '-' + f.slice(5, 7);
 
-// Pestaña Compromiso del día: se elige la unidad (país, CDN global, zona o un equipo) y se ve/carga cada equipo que la forma
 function pintarCompdia() {
-  const unidades = [TOTAL, CDN, 'Zona 1', 'Zona 2', ...CDNS, CORP, ...CANALES];
-  if (!unidades.includes(S.compdiaEq)) {
-    const mios = unidades.filter((e) => S.misEquipos.includes(e));
-    S.compdiaEq = esGerencia() || !mios.length ? TOTAL : mios.find((e) => e in ZONAS) || (mios.length > 1 ? TOTAL : mios[0]);
+  const M = S.M, hoy = hoyManagua(), hab = M.cal.filter((c) => c.peso > 0).map((c) => c.fecha);
+  if (!hab.includes(S.dia)) S.dia = hab.find((x) => x >= hoy) || hab[hab.length - 1];
+  const f = S.dia, peso = M.cal.find((c) => c.fecha === f)?.peso ?? 0, pasado = f < hoy;
+  if (!S.nombres) {
+    S.nombres = {};
+    sb.from('tc_perfiles').select('id,nombre').then((r) => { for (const p of r.data || []) S.nombres[p.id] = p.nombre; if (S.vista === 'compdia') pintar(); });
   }
-  const eq = S.compdiaEq, grupo = (l) => l.map((e) => `<option value="${esc(e)}" ${e === eq ? 'selected' : ''}>${puedeEditarDia(e) && hojas(e).length === 1 ? '✎ ' : ''}${esc(lbl(e))}</option>`).join('');
-  $('vCompdia').innerHTML = `<div class="fb-nav"><label class="mc-sel">Ver <select id="selCompdia">
-      <optgroup label="Consolidados">${grupo([TOTAL, CDN, 'Zona 1', 'Zona 2'])}</optgroup>
-      <optgroup label="Centros de negocio">${grupo([...CDNS, CORP])}</optgroup><optgroup label="Canales">${grupo(CANALES)}</optgroup></select></label>
-      <span class="muted small">Lo que se carga aquí suma al compromiso de la semana en la tabla MCI de cada ficha.</span></div>
-    ${cajaDia(eq)}`;
-  $('selCompdia').onchange = (e) => { S.compdiaEq = e.target.value; pintar(); };
-  $('vCompdia').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.compdiaEq = el.dataset.ficha; pintar(); }));
-  conectarDia($('vCompdia'));
+  const metaDia = (e) => M.U[e]?.dias[f]?.meta ?? null;
+  const orden = [['Canales'], ...CANALES, ['Centros de negocio · Zona 1'], ...ZONAS['Zona 1'], 'Zona 1', ['Centros de negocio · Zona 2'], ...ZONAS['Zona 2'], 'Zona 2',
+    ['Corporativo y consolidados'], CORP, CDN, TOTAL];
+  const filas = orden.map((it) => {
+    if (Array.isArray(it)) return `<tr class="zona"><td colspan="9">${esc(it[0])}</td></tr>`;
+    const hoja = esHoja(it), s = sumaDia(f, it), r = cdDe(f, it) || {}, md = metaDia(it);
+    const ed = hoja && puedeEditarDia(it) && (!pasado || esGerencia());
+    const rd = f <= M.hasta ? M.U[it]?.dias[f]?.real || 0 : null, rc = s.n ? realComp(f, it) : null;
+    const cM = hoja ? (ed ? `<input class="cd-in" data-c="monto" inputmode="numeric" placeholder="C$" value="${r.monto != null ? fN(r.monto) : ''}" aria-label="Compromiso C$ ${esc(nom(it))}">`
+      : r.monto != null ? fC(r.monto) : '<span class="muted">sin compromiso</span>') : `<b>${s.n ? fC(s.monto) : '—'}</b> <span class="muted small">${s.n}/${s.de}</span>`;
+    const cN = hoja ? (ed ? `<input class="cd-in q" data-c="creditos" inputmode="numeric" placeholder="#" value="${r.creditos != null ? fN(r.creditos) : ''}" aria-label="# créditos ${esc(nom(it))}">`
+      : r.creditos != null ? fN(r.creditos) : '—') : s.creditos ? `<b>${fN(s.creditos)}</b>` : '—';
+    const cC = hoja ? (ed ? `<input class="cd-com" data-c="comentario" maxlength="200" placeholder="¿De dónde sale? (clientes, aprobados, citas…)" value="${esc(r.comentario)}" aria-label="Comentario ${esc(nom(it))}">`
+      : `<span class="small">${esc(r.comentario)}</span>`) : '';
+    const quien = hoja && r.actualizado_por && S.nombres?.[r.actualizado_por] ? `<span class="small muted" title="Último cambio">${esc(S.nombres[r.actualizado_por])}</span>` : '';
+    return `<tr class="${it === TOTAL ? 'tot' : hoja ? '' : 'sub'}" ${hoja ? `data-eq="${esc(it)}"` : ''}>
+      <td data-et="Grupo">${esc(it in ZONAS ? 'Total ' + it : lbl(it))}</td>
+      <td class="num" data-et="Meta del día">${md != null ? fC(md) : '—'}</td>
+      <td class="num edit" data-et="Compromiso C$">${cM}</td><td class="num edit" data-et="# créditos">${cN}</td>
+      <td class="num" data-et="% vs meta del día">${md && s.monto ? sem(s.monto / md, 1) : '—'}</td>
+      <td class="num" data-et="Formalizado real">${rd != null ? fC(rd) : '<span class="muted">pendiente</span>'}</td>
+      <td class="num" data-et="% cumplido" title="${rc != null && !hoja ? `Solo los que se comprometieron: ${fC(rc)} formalizado vs ${fC(s.monto)}` : ''}">${rc != null && s.monto ? sem(rc / s.monto, 1) : '—'}</td>
+      <td class="edit ancho" data-et="Comentario">${cC}</td>
+      <td class="estado">${hoja ? `<span class="small muted" data-est></span>${quien}` : ''}</td></tr>`;
+  }).join('');
+  const todas = hojas(TOTAL), compr = todas.filter((h) => cdDe(f, h)?.monto != null).length;
+  const tot = sumaDia(f, TOTAL), mtot = metaDia(TOTAL);
+  const fer = S.D.fer.find((x) => x.fecha === f);
+  const aviso = pasado ? `<div class="aviso-dia">Este día ya pasó: el compromiso quedó cerrado${esGerencia() ? ' (usted puede corregirlo por ser Gerencia)' : ' (solo Gerencia puede corregirlo)'}.</div>`
+    : peso < 1 ? `<div class="aviso-dia">${fer ? 'Medio día por feriado' : 'Sábado: medio día'} — la meta del día es la mitad.</div>` : '';
+  $('vCompdia').innerHTML = `<div class="caja">
+    <div class="fm-cab"><h3>Compromiso de formalización — ${NDIA[dia(f)]} ${ddmm(f)}</h3><span class="muted small">Cada líder pone cuánto va a formalizar ese día. Se guarda solo.</span></div>
+    <div class="dia-bar">
+      <button type="button" class="btn lin mini" data-dnav="-1" aria-label="Día anterior">◀</button>
+      <input type="date" id="dFecha" value="${f}" min="${hab[0]}" max="${hab[hab.length - 1]}">
+      <button type="button" class="btn lin mini" data-dnav="1" aria-label="Día siguiente">▶</button>
+      <button type="button" class="btn lin mini" data-dset="hoy">Hoy</button><button type="button" class="btn lin mini" data-dset="man">Mañana</button>
+      <span class="dia-tot"><b>${fC(tot.monto)}</b> comprometido${mtot ? ` · ${sem(tot.monto / mtot, 1)} de la meta del día (${fC(mtot)})` : ''}</span>
+      <span class="dia-tot"><b>${compr}</b> de ${todas.length} con compromiso</span>
+      ${compr < todas.length ? '<button type="button" class="btn lin mini" id="dRec">Copiar recordatorio</button>' : ''}
+      ${compr ? '<button type="button" class="btn mini" id="dRes">Copiar resumen para WhatsApp</button>' : ''}
+    </div>${aviso}
+    <form id="fDia" onsubmit="return false"><div class="tabla-wrap"><table class="t resp fm tdia"><thead><tr><th>Grupo</th><th class="num">Meta del día</th>
+      <th class="num c">Compromiso C$</th><th class="num c"># créditos</th><th class="num">% vs meta del día</th><th class="num">Formalizado real</th><th class="num">% cumplido</th>
+      <th class="c">Comentario</th><th></th></tr></thead><tbody>${filas}</tbody></table></div></form>
+    <p class="small muted">Meta del día = meta del mes repartida por días hábiles (sábado medio día). El real aparece cuando la carga incluye ese día (datos al ${fFecha(M.hasta)}).
+      El % cumplido de zonas y totales solo cuenta a los equipos que se comprometieron. Un día que ya pasó solo lo corrige Gerencia.
+      Lo comprometido suma al compromiso de la semana en la tabla MCI de cada ficha.</p></div>
+    ${cajasSemanaDia(f)}`;
+  conectarCompdia(hab);
 }
 
-function conectarDia(cont) {
-  cont.querySelectorAll('[data-dia]').forEach((b) => (b.onclick = () => { S.dia = b.dataset.dia; pintar(); }));
-  cont.querySelectorAll('.dG').forEach((b) => (b.onclick = async () => {
-    const tr = b.closest('tr'), v = (c) => tr.querySelector(c).value;
+// Secciones 2 y 3 de la pestaña: proyección de la semana del día elegido y cumplimiento día por día
+function cajasSemanaDia(f) {
+  const M = S.M, W = M.semDe[f], sm = M.semanas[W];
+  if (!sm) return '';
+  const diasW = M.cal.filter((c) => c.semana === W && c.peso > 0).map((c) => c.fecha);
+  const futuros = diasW.filter((d) => d > M.hasta), pasada = !futuros.length;
+  const orden = [TOTAL, ...CANALES, CDN, 'Zona 1', ...ZONAS['Zona 1'], 'Zona 2', ...ZONAS['Zona 2'], CORP];
+  const cls = (e) => (e === TOTAL ? 'tot' : esHoja(e) ? '' : 'sub');
+  const lab = (e) => esc(e in ZONAS ? 'Total ' + e : lbl(e));
+  const pRows = orden.map((e) => {
+    const x = M.U[e], w = x.sem[W] || { meta: 0, real: 0 }, realW = W <= M.semAct ? w.real : 0;
+    const compF = futuros.reduce((a, d) => a + sumaDia(d, e).monto, 0);
+    const diasCon = futuros.filter((d) => sumaDia(d, e).monto > 0).length;
+    const metaFalt = futuros.reduce((a, d) => a + (x.dias[d]?.meta || 0), 0), proy = realW + compF;
+    const alc = x.meta ? (x.real + (W >= M.semAct ? compF : 0)) / x.meta : null;
+    return `<tr class="${cls(e)}"><td data-et="Grupo">${lab(e)}</td><td class="num" data-et="Real semana al corte">${fC(realW)}</td>
+      <td class="num" data-et="Comprometido días que faltan">${futuros.length ? fC(compF) : '—'}</td><td class="num" data-et="Proyección semana"><b>${fC(proy)}</b></td>
+      <td class="num" data-et="Meta semana">${fC(w.meta)}</td><td class="num" data-et="% proyectado">${w.meta ? sem(proy / w.meta, 1) : '—'}</td>
+      <td class="num" data-et="Días con compromiso">${futuros.length ? `${diasCon} de ${futuros.length}` : '—'}</td>
+      <td class="num" data-et="Compromiso vs meta de esos días">${metaFalt && compF ? sem(compF / metaFalt, 1) : '—'}</td>
+      <td class="num" data-et="Alcance del mes si cumplen">${fP(alc)}</td></tr>`;
+  }).join('');
+  const nd = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const cRows = orden.filter((e) => e !== CDN).map((e) => {
+    let sc = 0, sr = 0;
+    const tds = diasW.map((d) => {
+      const cm = sumaDia(d, e).monto, rTot = d <= M.hasta ? M.U[e].dias[d]?.real || 0 : null;
+      const rd = cm ? realComp(d, e) : rTot, et = `${nd[dia(d)]} ${+d.slice(8)}`;
+      if (!cm) return `<td class="num muted" data-et="${et}">${rd != null ? `<span class="c2">${fM(rd)}</span>sin comp.` : '—'}</td>`;
+      if (rd == null) return `<td class="num" data-et="${et}"><span class="c2">${fM(cm)}</span><span class="muted small">comprometido</span></td>`;
+      sc += cm; sr += rd;
+      return `<td class="num" data-et="${et}" title="Comprometió ${fC(cm)} · formalizó ${fC(rd)}"><span class="c2">${fM(rd)} / ${fM(cm)}</span>${sem(rd / cm, 1)}</td>`;
+    }).join('');
+    return `<tr class="${cls(e)}"><td data-et="Grupo">${lab(e)}</td>${tds}<td class="num" data-et="Cumplimiento de la semana">${sc ? sem(sr / sc, 1) : '<span class="muted">—</span>'}</td></tr>`;
+  }).join('');
+  return `<div class="caja"><div class="fm-cab"><h3>Proyección de formalización — S${W} · ${rango(sm)}</h3>
+      <span class="muted small">${pasada ? 'Semana con todos sus días ya cargados: todo es real.' : `Real al ${ddmm(M.hasta)} + lo comprometido para ${futuros.map(ddmm).join(', ')}`}</span></div>
+    <div class="tabla-wrap"><table class="t resp fm tdia"><thead><tr><th>Grupo</th><th class="num">Real semana al corte</th><th class="num c">Comprometido días que faltan</th>
+      <th class="num">Proyección semana</th><th class="num">Meta semana</th><th class="num">% proyectado</th><th class="num">Días con compromiso</th>
+      <th class="num">Compromiso vs meta de esos días</th><th class="num">Alcance del mes si cumplen</th></tr></thead><tbody>${pRows}</tbody></table></div>
+    <p class="small muted">Proyección = lo ya formalizado esta semana (según la última carga) + lo que cada líder comprometió para los días que todavía no tienen dato.
+      Un día sin compromiso suma cero, así que si faltan compromisos la proyección se queda corta.</p></div>
+  <div class="caja"><div class="fm-cab"><h3>¿Cumplimos lo que comprometemos? — S${W}</h3>
+      <span class="muted small">Formalizado / comprometido por día${diasW.some((d) => d <= M.hasta) ? '' : ' · todavía no hay días con dato real'}</span></div>
+    <div class="tabla-wrap"><table class="t resp fm tdia sxs"><thead><tr><th>Grupo</th>${diasW.map((d) => `<th class="num">${nd[dia(d)]} ${+d.slice(8)}</th>`).join('')}
+      <th class="num">Cumplimiento de la semana</th></tr></thead><tbody>${cRows}</tbody></table></div>
+    <p class="small muted">El cumplimiento solo cuenta los días que tienen compromiso y dato real (en zonas y totales, solo los equipos que se comprometieron).
+      Un líder que siempre queda muy arriba o muy abajo de lo que compromete está calculando mal su día.</p></div>`;
+}
+
+function textoResumenDia(f) {
+  const lin = (e) => { const s = sumaDia(f, e); return `• ${nom(e)}: ${s.n ? fC(s.monto) + (s.creditos ? ` (${fN(s.creditos)} créd.)` : '') : 'sin compromiso'}`; };
+  const t = sumaDia(f, TOTAL), mt = S.M.U[TOTAL]?.dias[f]?.meta;
+  return `📌 Compromiso de formalización · ${NDIA[dia(f)].toLowerCase()} ${ddmm(f)}\nTotal: ${fC(t.monto)}${mt ? ` (${fP(t.monto / mt)} de la meta del día ${fC(mt)})` : ''}\n\n`
+    + `Canales\n${CANALES.map(lin).join('\n')}\n\n`
+    + Object.keys(ZONAS).map((z) => `${z} — ${fC(sumaDia(f, z).monto)}\n${ZONAS[z].map(lin).join('\n')}`).join('\n\n')
+    + `\n\n${lin(CORP)}\n\n¡A cumplirlo! 💪`;
+}
+function textoRecordatorioDia(f) {
+  const faltan = [...CANALES, ...CDNS, CORP].filter((h) => cdDe(f, h)?.monto == null).map(nom);
+  const lista = faltan.length > 1 ? faltan.slice(0, -1).join(', ') + ' y ' + faltan[faltan.length - 1] : faltan[0];
+  return `Buenos días equipo ☀️ Falta el compromiso de formalización del ${ddmm(f)} de: ${lista}.\nCárguenlo en ${location.origin + location.pathname} → Compromiso del día. ¡Gracias!`;
+}
+
+const cdTimers = {};
+function guardarDia(tr) {
+  const eq = tr.dataset.eq, f = S.dia, v = (c) => tr.querySelector(`[data-c="${c}"]`)?.value ?? '';
+  const row = { fecha: f, equipo: eq, monto: soloNum(v('monto')), creditos: soloNum(v('creditos')), comentario: v('comentario').trim() || null };
+  // se actualiza ya en memoria para que los totales cambien al salir del campo
+  const i = S.D.compDia.findIndex((r) => r.fecha === f && r.equipo === eq);
+  if (i >= 0) S.D.compDia[i] = { ...S.D.compDia[i], ...row }; else S.D.compDia.push(row);
+  clearTimeout(cdTimers[eq]);
+  cdTimers[eq] = setTimeout(async () => {
+    const est = () => $('vCompdia').querySelector(`tr[data-eq="${CSS.escape(eq)}"] [data-est]`);
+    if (est()) est().textContent = 'guardando…';
     try {
-      ok(await sb.from('tc_compromisos_dia').upsert({ fecha: S.dia, equipo: tr.dataset.eq, monto: v('.dM') === '' ? null : +v('.dM'),
-        creditos: v('.dN') === '' ? null : +v('.dN'), comentario: v('.dC').trim() || null }));
-      toast('Compromiso del día guardado'); await cargar();
-    } catch (err) { toast('No se guardó: ' + errMsg(err), 5000); }
-  }));
+      const [g] = ok(await sb.from('tc_compromisos_dia').upsert(row).select());
+      const j = S.D.compDia.findIndex((r) => r.fecha === f && r.equipo === eq); if (j >= 0 && g) S.D.compDia[j] = g;
+      const e2 = est(); if (e2) { e2.textContent = '✔ guardado'; setTimeout(() => { if (e2.textContent === '✔ guardado') e2.textContent = ''; }, 1800); }
+    } catch (err) { toast('No se guardó: ' + errMsg(err), 5000); if (est()) est().textContent = 'no se guardó'; await cargar(); }
+  }, 700);
+}
+
+function conectarCompdia(hab) {
+  const v = $('vCompdia'), ir = (f) => { S.dia = f; pintar(); };
+  const desde = (f, paso) => (paso > 0 ? hab.find((x) => x >= f) : [...hab].reverse().find((x) => x <= f)) || (paso > 0 ? hab[hab.length - 1] : hab[0]);
+  v.querySelectorAll('[data-dnav]').forEach((b) => (b.onclick = () => { const i = hab.indexOf(S.dia) + +b.dataset.dnav; if (hab[i]) ir(hab[i]); }));
+  v.querySelectorAll('[data-dset]').forEach((b) => (b.onclick = () => { const h = hoyManagua(); ir(desde(b.dataset.dset === 'hoy' ? h : sumar(h, 1), 1)); }));
+  $('dFecha').onchange = (e) => { if (e.target.value) ir(desde(e.target.value, 1)); };
+  for (const [id, txt, msg] of [['dRes', textoResumenDia, 'Resumen copiado: péguelo en el grupo'], ['dRec', textoRecordatorioDia, 'Recordatorio copiado']]) {
+    const b = $(id); if (b) b.onclick = async () => {
+      const t = txt(S.dia);
+      try { await navigator.clipboard.writeText(t); toast(msg); } catch { prompt('Copie este texto:', t); }
+    };
+  }
+  const f = $('fDia');
+  f.addEventListener('input', (e) => { const tr = e.target.closest('tr[data-eq]'); if (tr && e.target.dataset.c) guardarDia(tr); });
+  f.addEventListener('change', (e) => {
+    const t = e.target; if (!t.dataset.c) return;
+    if (t.dataset.c !== 'comentario') { const n = soloNum(t.value); t.value = n == null ? '' : fN(n); }
+    // se vuelve a pintar para actualizar totales y % sin perder el campo donde está el cursor
+    setTimeout(() => {
+      const ae = document.activeElement, eq = ae?.closest?.('tr[data-eq]')?.dataset.eq, c = ae?.dataset?.c, pos = ae?.selectionStart;
+      pintar();
+      if (eq && c) { const n = $('vCompdia').querySelector(`tr[data-eq="${CSS.escape(eq)}"] [data-c="${c}"]`); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch { /* number */ } } }
+    }, 0);
+  });
 }
 
 function cajaSemanas(eq) {
