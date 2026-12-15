@@ -188,6 +188,24 @@ create table if not exists public.tc_medios (
   primary key (mes, equipo, medio)
 );
 
+-- Tipo de crédito por equipo y persona (bitácora: solicitudes y estados; colocación: formalizados y C$)
+create table if not exists public.tc_tipos (
+  mes date not null,
+  equipo text not null,
+  nit text not null,
+  promotor text not null,
+  tipo text not null,
+  solicitudes int not null default 0,
+  en_analisis int not null default 0,
+  pre_analisis int not null default 0,
+  tud int not null default 0,
+  rechazados int not null default 0,
+  aprobados_sin_formalizar int not null default 0,
+  formalizados int not null default 0,
+  monto numeric not null default 0,
+  primary key (mes, equipo, nit, tipo)
+);
+
 -- Meta individual por asesor (Excel PPTO, lo sube el administrador)
 create table if not exists public.tc_metas_asesor (
   mes date not null,
@@ -213,11 +231,13 @@ begin
   delete from public.tc_asesores_dia where fecha >= p_mes and fecha < v_fin;
   delete from public.tc_embudo       where mes = p_mes;
   delete from public.tc_medios       where mes = p_mes;
+  delete from public.tc_tipos        where mes = p_mes;
   insert into public.tc_calendario   select * from jsonb_populate_recordset(null::public.tc_calendario,   p->'calendario');
   insert into public.tc_diario       select * from jsonb_populate_recordset(null::public.tc_diario,       p->'diario');
   insert into public.tc_asesores_dia select * from jsonb_populate_recordset(null::public.tc_asesores_dia, p->'asesores_dia');
   insert into public.tc_embudo       select * from jsonb_populate_recordset(null::public.tc_embudo,       p->'embudo');
   insert into public.tc_medios       select * from jsonb_populate_recordset(null::public.tc_medios,       p->'medios');
+  insert into public.tc_tipos        select * from jsonb_populate_recordset(null::public.tc_tipos,        coalesce(p->'tipos', '[]'));
   insert into public.tc_cargas (mes, fecha_carga, datos_hasta, meta_pais, avisos)
   values (p_mes, (p->>'fecha_carga')::date, (p->>'datos_hasta')::date, (p->>'meta_pais')::numeric,
           coalesce(p->'avisos', '[]'))
@@ -387,7 +407,7 @@ declare t text;
 begin
   foreach t in array array['tc_perfiles','tc_perfil_equipos','tc_equipos','tc_asignaciones','tc_correcciones',
                            'tc_feriados','tc_config','tc_cargas','tc_calendario','tc_diario','tc_asesores_dia',
-                           'tc_embudo','tc_medios','tc_metas_asesor','tc_semanas_cerradas','tc_compromisos_semana',
+                           'tc_embudo','tc_medios','tc_tipos','tc_metas_asesor','tc_semanas_cerradas','tc_compromisos_semana',
                            'tc_compromisos_dia','tc_acciones','tc_salidas','tc_auditoria'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon', t);

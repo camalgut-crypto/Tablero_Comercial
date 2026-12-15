@@ -108,6 +108,7 @@ def preparar(datos: dict, fecha_carga: date, asignaciones: dict | None = None,
         avisos.append(f"Estados de Genesis sin clasificar en el embudo: {sin_cls.to_dict()}")
     bi["nit_prom"] = bi.Cedula_Promotor.map(_nit)
     bi["medio"] = _txt(bi.Medio_Captacion).fillna("SIN MEDIO")
+    bi["tipo"] = _txt(bi.Tipo_Credito).fillna("SIN TIPO")
     bi["creada_mes"] = pd.to_datetime(bi.Fecha_creacion).dt.date.between(inicio, fin)
     eq_prom = bi.nit_prom.map(pr.equipo)
     eq_tipo = bi.Tipo_Promotor.map(cat.equipo_por_tipo_promotor)
@@ -141,6 +142,7 @@ def preparar(datos: dict, fecha_carga: date, asignaciones: dict | None = None,
     co["origen_equipo"] = co.origen_equipo.fillna("sin dato")
     co["promotor"] = co.nit.map(pr.nombre).fillna(co.llave.map(bi_llave.Promotor)).fillna("(sin promotor)")
     co["medio"] = co.llave.map(bi_llave.medio).fillna("SIN MEDIO")
+    co["tipo"] = co.llave.map(bi_llave.tipo).fillna("SIN TIPO")
     rescatados = co[co.origen_equipo.isin(["tipo de promotor", "sucursal de origen", "sin dato"]) & (co.monto > 0)]
     if len(rescatados):
         avisos.append("Créditos sin canal en el CIT, ubicados por regla: " + "; ".join(
@@ -306,6 +308,7 @@ def paquete(p: dict) -> dict:
                         co.groupby(["equipo", "medio"]).cuenta.sum().rename("formalizados"),
                         co.groupby(["equipo", "medio"]).monto.sum().rename("monto")], axis=1).fillna(0).reset_index()
     medios[["solicitudes", "formalizados"]] = medios[["solicitudes", "formalizados"]].astype(int)
+    tipos = tipos_credito(bm, co, llaves)
 
     def filas(df, **fijos):
         df = df.assign(**fijos)
@@ -323,7 +326,30 @@ def paquete(p: dict) -> dict:
         "asesores_dia": filas(ases),
         "embudo": filas(emb, mes=iso(mes)),
         "medios": filas(medios, mes=iso(mes)),
+        "tipos": filas(tipos, mes=iso(mes)),
     }
+
+
+def tipos_credito(bm: pd.DataFrame, co: pd.DataFrame, llaves: set) -> pd.DataFrame:
+    """Embudo del mes por equipo, persona y tipo de crédito (pestaña Hallazgos).
+    Solicitudes y sus estados salen del asesor de la bitácora; formalizados y C$, del promotor de la colocación."""
+    b = bm.assign(nit=bm.nit_prom.fillna("").replace("", "(sin nit)"), promotor=_txt(bm.Promotor).fillna("(sin promotor)"))
+    k = ["equipo", "nit", "tipo"]
+    est = lambda m: b[b.macro == m].groupby(k).size()  # noqa: E731
+    t = pd.DataFrame({
+        "solicitudes": b.groupby(k).size(),
+        "en_analisis": est("EN ANALISIS"), "pre_analisis": est("PRE ANALISIS"), "tud": est("TUD"), "rechazados": est("RECHAZADO"),
+        "aprobados_sin_formalizar": b[(b.macro == "APROBADO") & ~b.llave.isin(llaves)].groupby(k).size(),
+        "formalizados": co.assign(nit=co.nit.replace("", "(sin nit)")).groupby(k).cuenta.sum(),
+        "monto": co.assign(nit=co.nit.replace("", "(sin nit)")).groupby(k).monto.sum(),
+    }).fillna(0).reset_index()
+    nombres = pd.concat([co.assign(nit=co.nit.replace("", "(sin nit)"))[["nit", "promotor"]], b[["nit", "promotor"]]]).drop_duplicates("nit").set_index("nit").promotor
+    t["promotor"] = t.nit.map(nombres).fillna("(sin promotor)")
+    cols = ["solicitudes", "en_analisis", "pre_analisis", "tud", "rechazados", "aprobados_sin_formalizar", "formalizados"]
+    t[cols] = t[cols].astype(int)
+    t = t[(t[cols].sum(axis=1) > 0) | (t.monto != 0)]
+    # mismo orden de columnas que la tabla tc_tipos (tc_cargar usa jsonb_populate_recordset)
+    return t[["equipo", "nit", "promotor", "tipo", *cols, "monto"]]
 
 
 def json_ok(df: pd.DataFrame) -> list[dict]:

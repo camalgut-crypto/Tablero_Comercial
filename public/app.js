@@ -127,7 +127,7 @@ function aplicarTema(t) { document.documentElement.dataset.tema = t; localStorag
 $('btnTema').onclick = () => aplicarTema(document.documentElement.dataset.tema === 'oscuro' ? 'claro' : 'oscuro');
 
 // ------------------------------------------------------------------ pestañas
-const TABS = [['agenda', 'Agenda Comercial'], ['marcador', 'Marcador'], ['ficha', 'Fichas por equipo'], ['compdia', 'Compromiso del día'],
+const TABS = [['agenda', 'Agenda Comercial'], ['marcador', 'Marcador'], ['ficha', 'Fichas por equipo'], ['hallazgos', 'Hallazgos'], ['compdia', 'Compromiso del día'],
   ['numeros', 'Números del equipo'], ['cumplimiento', 'Cumplimiento de compromiso']];
 function armarTabs() {
   const tabs = [...TABS];
@@ -164,7 +164,8 @@ async function cargar() {
       todo('tc_acciones'), todo('tc_salidas'), todo('tc_compromisos_dia', entre),
       todo('tc_config', (q) => q.in('clave', ['corporativo_zonas', 'corporativo_coberturas'])),
     ]);
-    S.D = { carga, mes, finMes, cal, diario, ases, emb, med, metasA, asignaciones: asig.filter((a) => a.equipo !== CORP), fer, comp, acc, sal, compDia, corpZonas: cfgCorp.find((c) => c.clave === 'corporativo_zonas')?.valor || {},
+    const tipos = await todo('tc_tipos', delMes).catch(() => null);
+    S.D = { carga, mes, finMes, tipos, cal, diario, ases, emb, med, metasA, asignaciones: asig.filter((a) => a.equipo !== CORP), fer, comp, acc, sal, compDia, corpZonas: cfgCorp.find((c) => c.clave === 'corporativo_zonas')?.valor || {},
       corpCob: cfgCorp.find((c) => c.clave === 'corporativo_coberturas')?.valor || [] };
     S.M = modelo(S.D);
     S.MA = await modeloAnterior();
@@ -338,11 +339,15 @@ const etqVenc = (v) => (v ? `<span class="etq ${v === 'vencida' ? 'bad' : 'warn'
 // ------------------------------------------------------------------ pintar
 function pintar() {
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.vista);
-  for (const [v, id] of [['marcador', 'vMarcador'], ['agenda', 'vAgenda'], ['ficha', 'vFicha'], ['compdia', 'vCompdia'], ['numeros', 'vNumeros'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) $(id).hidden = S.vista !== v;
+  // las vistas ocultas se vacían: así nunca hay dos formularios con el mismo id en la página
+  for (const [v, id] of [['marcador', 'vMarcador'], ['agenda', 'vAgenda'], ['ficha', 'vFicha'], ['hallazgos', 'vHallazgos'], ['compdia', 'vCompdia'], ['numeros', 'vNumeros'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) {
+    $(id).hidden = S.vista !== v;
+    if (S.vista !== v) $(id).innerHTML = '';
+  }
   $('vPend').hidden = !(S.vista in EN_CONSTRUCCION);
   if (S.vista in EN_CONSTRUCCION) return pintarPendiente(S.vista);
   if (!S.M) return;
-  ({ marcador: pintarMarcador, agenda: pintarAgenda, ficha: pintarFicha, compdia: pintarCompdia, numeros: pintarNumeros, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
+  ({ marcador: pintarMarcador, agenda: pintarAgenda, ficha: pintarFicha, hallazgos: pintarHallazgos, compdia: pintarCompdia, numeros: pintarNumeros, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
 }
 
 function medidor(real, meta, deberia, esperado = S.M.esperado) {
@@ -615,7 +620,7 @@ const PASOS = [
     txt: 'Resultado global de colocación vs. meta y vs. lo esperado al corte. Máximo 3 mensajes (positivos o de alerta), sin entrar al detalle.' },
   { n: 2, color: 'verde', quien: 'Cada líder expone su ficha', titulo: 'Rendición por CDN y canal', vista: 'ficha',
     txt: '% de la semana y del mes · ¿cumplió el compromiso de la semana anterior? · cuánta gente de su equipo coloca todos los días, cada 2 y cada 3.' },
-  { n: 3, color: 'naranja', quien: 'Cada líder', titulo: 'Hallazgos', vista: 'compdia',
+  { n: 3, color: 'naranja', quien: 'Cada líder', titulo: 'Hallazgos', vista: 'hallazgos',
     txt: 'Máximo 3: por qué se dio el resultado, no solo el número.' },
   { n: 4, color: 'cielo', quien: 'Cada líder', titulo: 'Compromiso y acciones', vista: 'numeros',
     txt: 'Monto y # de créditos que se compromete a colocar. Se revisan las acciones abiertas (las que no se cerraron pasan solas a la semana siguiente) y se agregan las nuevas con responsable, fecha e indicador.' },
@@ -713,12 +718,7 @@ function tablaResumen(eqs) {
 // ------------------------------------------------------------------ ficha por equipo
 function pintarFicha() {
   const M = S.M, eq = S.ficha, x = M.U[eq];
-  const opciones = Object.keys(M.U).filter((e) => M.U[e].meta || M.U[e].real || TARJETAS.includes(e));
-  const i = opciones.indexOf(eq), ir = (d) => opciones[(i + d + opciones.length) % opciones.length];
-  let h = `<div class="fb-nav"><button type="button" class="btn lin" data-ficha="${esc(ir(-1))}" title="${esc(ir(-1))}" aria-label="Equipo anterior">◀</button>
-      <select id="selFicha">${opciones.map((e) => `<option value="${esc(e)}" ${e === eq ? 'selected' : ''}>${puedeEditar(e) ? '✎ ' : ''}${esc(e)}${tipoEq(e) ? ' — ' + tipoEq(e) : ''}</option>`).join('')}</select>
-      <button type="button" class="btn lin" data-ficha="${esc(ir(1))}" title="${esc(ir(1))}" aria-label="Equipo siguiente">▶</button>
-      <span class="fb-permiso ${puedeEditar(eq) ? 'si' : ''}">${puedeEditar(eq) ? '✎ Puede llenar esta ficha' : '👁 Solo lectura: no tiene asignada esta ficha'}</span></div>
+  let h = `${navEquipo(eq)}
     ${bandaFicha(eq)}
     <div class="kpis">
       <div class="kpi"><div class="et">Real del mes</div><div class="cifra">${fM(x.real)}</div><div class="small">de ${fC(x.meta)} · ${sem(x.cumpl, M.esperado)}</div></div>
@@ -729,15 +729,14 @@ function pintarFicha() {
     </div>
     <div class="dos"><div>${cajaCompromiso(eq)}</div><div>${cajaSemanas(eq)}</div></div>
     ${cajaMciSemana(eq)}
-    ${eq.startsWith('Zona') ? `<div class="caja"><h3>CDN de ${esc(eq)}</h3>${tablaResumen(CDNS.filter((e) => zonaDe(e) === eq))}${hallazgosCdn(eq)}</div>` : ''}
+    ${eq.startsWith('Zona') ? `<div class="caja"><h3>CDN de ${esc(eq)}</h3>${tablaResumen(CDNS.filter((e) => zonaDe(e) === eq))}</div>` : ''}
     ${[TOTAL, CDN].includes(eq) ? `<div class="caja"><h3>Equipos</h3><p class="small muted">Use ▸ en CDN global y en cada zona para ver su detalle.</p>${tablaDet('fic', colsColocacion(), eq === CDN ? ['cdn'] : ['canales', 'cdn'])}</div>` : ''}
     <div class="dos"><div>${cajaEmbudo(eq)}</div><div>${cajaMedios(eq)}</div></div>
-    ${cajaAcciones(eq)}
     ${cajaAsesores(eq)}`;
   $('vFicha').innerHTML = h;
   $('selFicha').onchange = (e) => { S.ficha = e.target.value; pintar(); };
   $('vFicha').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; pintar(); }));
-  conectarCompromiso(eq); conectarAcciones(eq); conectarDetalle($('vFicha')); conectarBanda(eq);
+  conectarCompromiso(eq); conectarDetalle($('vFicha')); conectarBanda(eq);
   const sm = $('selMedio'); if (sm) sm.onchange = (e) => { S.medio = e.target.value; pintar(); };
 }
 
@@ -911,9 +910,7 @@ function cajaCompromiso(eq) {
     <form id="fComp" class="form-grid">
       <label>Compromiso C$<input id="cMonto" type="number" min="0" step="100" value="${c.monto ?? ''}" ${dis}></label>
       <label># de créditos<input id="cCred" type="number" min="0" step="1" value="${c.creditos ?? ''}" ${dis}></label>
-      <label class="ancho2">Hallazgo 1<input id="cH1" maxlength="300" value="${esc(c.hallazgo1)}" ${dis}></label>
-      <label class="ancho2">Hallazgo 2<input id="cH2" maxlength="300" value="${esc(c.hallazgo2)}" ${dis}></label>
-      <label class="ancho2">Hallazgo 3<input id="cH3" maxlength="300" value="${esc(c.hallazgo3)}" ${dis}></label>
+      <p class="ancho2 small muted" style="margin:0">Los hallazgos de la semana se escriben en la pestaña <a href="#" data-vista="hallazgos">Hallazgos</a>.</p>
       <div class="ancho2 fila">${ed ? '<button class="btn">Guardar compromiso</button>' : ''}
         ${c.validado ? '<span class="etq ok">Validado por Gerencia</span>' : c.monto != null ? '<span class="etq">Sin validar</span>' : ''}
         ${esGerencia() && c.monto != null ? `<button type="button" class="btn lin" id="btnValidar">${c.validado ? 'Quitar validación' : 'Validar'}</button>` : ''}</div>
@@ -929,10 +926,8 @@ function conectarCompromiso(eq) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const val = (id) => ($(id).value === '' ? null : +$(id).value);
-    const txt = (id) => $(id).value.trim() || null;
     try {
-      ok(await sb.from('tc_compromisos_semana').upsert({ mes: S.D.mes, semana: M.semAct, equipo: eq, monto: val('cMonto'), creditos: val('cCred'),
-        hallazgo1: txt('cH1'), hallazgo2: txt('cH2'), hallazgo3: txt('cH3') }));
+      ok(await sb.from('tc_compromisos_semana').upsert({ mes: S.D.mes, semana: M.semAct, equipo: eq, monto: val('cMonto'), creditos: val('cCred') }));
       toast('Compromiso guardado'); await cargar();
     } catch (err) { toast('No se guardó: ' + errMsg(err), 5000); }
   };
@@ -1354,13 +1349,167 @@ function cajaSemanas(eq) {
     <tbody>${filas}</tbody></table></div><p class="small muted">La semana en curso tiene datos hasta el ${fFecha(M.hasta)}.</p></div>`;
 }
 
-function hallazgosCdn(zona) {
-  const M = S.M, eqs = equiposDe(zona);
-  const l = eqs.map((e) => [e, compromiso(e, M.semAct)]).filter(([, c]) => c && (c.hallazgo1 || c.hallazgo2 || c.hallazgo3));
-  if (!l.length) return '<p class="small muted">Sus CDN no han registrado hallazgos esta semana.</p>';
-  return `<h3 style="margin-top:12px">Hallazgos de sus CDN (S${M.semAct})</h3><ul class="small">${l.map(([e, c]) =>
-    `<li><b>${esc(e)}:</b> ${[c.hallazgo1, c.hallazgo2, c.hallazgo3].filter(Boolean).map(esc).join(' · ')}</li>`).join('')}</ul>`;
+// ------------------------------------------------------------------ pestaña Hallazgos (paso 3 de la Agenda)
+// Tipo de crédito, cuánta gente está colocando, hallazgos de la semana y acciones; usa el mismo equipo que la ficha.
+const opcionesEquipo = () => Object.keys(S.M.U).filter((e) => S.M.U[e].meta || S.M.U[e].real || TARJETAS.includes(e));
+function navEquipo(eq) {
+  const op = opcionesEquipo(), i = op.indexOf(eq), ir = (d) => op[(i + d + op.length) % op.length];
+  return `<div class="fb-nav"><button type="button" class="btn lin" data-ficha="${esc(ir(-1))}" title="${esc(ir(-1))}" aria-label="Equipo anterior">◀</button>
+    <select id="selFicha">${op.map((e) => `<option value="${esc(e)}" ${e === eq ? 'selected' : ''}>${puedeEditar(e) ? '✎ ' : ''}${esc(e)}${tipoEq(e) ? ' — ' + tipoEq(e) : ''}</option>`).join('')}</select>
+    <button type="button" class="btn lin" data-ficha="${esc(ir(1))}" title="${esc(ir(1))}" aria-label="Equipo siguiente">▶</button>
+    <span class="fb-permiso ${puedeEditar(eq) ? 'si' : ''}">${puedeEditar(eq) ? '✎ Puede llenar esta ficha' : '👁 Solo lectura: no tiene asignada esta ficha'}</span></div>`;
 }
+// filas de un equipo base que entran en la unidad (Corporativo entra a la zona que le asignó el administrador)
+const entraEn = (eq) => { const bases = baseDe(eq); return (equipo, nit) => bases.includes(equipo) || (equipo === CORP && S.D.corpZonas[nit] === eq); };
+
+// ---- 1. tipo de crédito
+const TIPO_COLS = [['monto', 'C$ formalizado'], ['formalizados', 'Formalizados'], ['solicitudes', 'Solicitudes'], ['aprobados', 'Aprobados'],
+  ['rechazados', 'Rechazados'], ['tud', 'TUD'], ['en_analisis', 'En análisis']];
+const tipoNom = (t) => String(t).toLowerCase().replace(/(^|\s)\S/g, (l) => l.toUpperCase()).replace(/\bPymes\b/, 'PYMES').replace(/\bNfra\b/, 'NFRA');
+function sumaTipo(rows) {
+  const o = { solicitudes: 0, en_analisis: 0, pre_analisis: 0, tud: 0, rechazados: 0, aprobados_sin_formalizar: 0, formalizados: 0, monto: 0 };
+  for (const r of rows) for (const k in o) o[k] += +(r[k] || 0);
+  o.aprobados = o.formalizados + o.aprobados_sin_formalizar + o.pre_analisis + o.tud;
+  return o;
+}
+function cajaTipos(eq) {
+  const cab = `<div class="fm-cab"><h3>🧾 Tipo de crédito — aporte por producto</h3><span class="muted small">El % es cuánto pesa cada producto en el total de cada etapa</span></div>`;
+  if (!S.D.tipos) return `<div class="caja">${cab}<p class="muted">Falta activar el tipo de crédito: hay que correr <b>supabase/2026-12-15_tipos_credito.sql</b> en Supabase y volver a hacer la carga.</p></div>`;
+  const ok_ = entraEn(eq), rows = S.D.tipos.filter((r) => ok_(r.equipo, r.nit));
+  if (!rows.length) return `<div class="caja">${cab}<p class="muted">${S.D.tipos.length ? 'Sin solicitudes ni colocación en el mes para este equipo.' : 'Los tipos de crédito aparecen con la próxima carga.'}</p></div>`;
+  const ord = S.tipoOrden || 'monto', vista = S.tipoVista || 'producto';
+  const fmt = (k, v) => (k === 'monto' ? fM(v) : fN(v));
+  const porTipo = {};
+  for (const r of rows) (porTipo[r.tipo] ||= []).push(r);
+  const L = Object.entries(porTipo).map(([t, rs]) => ({ t, ...sumaTipo(rs) })).sort((a, b) => b[ord] - a[ord] || b.formalizados - a.formalizados);
+  const tot = sumaTipo(rows);
+  const ctrl = `<div class="fila tipo-ctrl"><div class="seg" role="group" aria-label="Ver"><span>Ver</span>
+      <button type="button" data-tvista="producto" class="${vista === 'producto' ? 'on' : ''}">Por producto</button><button type="button" data-tvista="persona" class="${vista === 'persona' ? 'on' : ''}">Por persona</button></div>
+    <label class="mc-sel">${vista === 'persona' ? 'Medir' : 'Ordenar por'} <select id="tipoOrd">${TIPO_COLS.map(([k, l]) => `<option value="${k}" ${k === ord ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`;
+  let tabla;
+  if (vista === 'producto') {
+    const celdas = (o, pct) => TIPO_COLS.map(([k]) => (o[k] ? `<td class="num ${k === ord ? 'col-ord' : ''}" data-et="${TIPO_COLS.find((c) => c[0] === k)[1]}"><b>${fmt(k, o[k])}</b>${pct && tot[k] ? `<span class="c2">${fP(o[k] / tot[k])}</span>` : ''}</td>` : `<td class="num muted" data-et="${TIPO_COLS.find((c) => c[0] === k)[1]}">—</td>`)).join('')
+      + `<td class="num" data-et="% aprobación">${o.solicitudes ? fP(o.aprobados / o.solicitudes) : '—'}</td><td class="num" data-et="% formalización">${o.aprobados ? fP(o.formalizados / o.aprobados) : '—'}</td>`;
+    tabla = `<table class="t resp tdia tipos"><thead><tr><th>Producto</th>${TIPO_COLS.map(([k, l]) => `<th class="num ${k === ord ? 'col-ord' : ''}">${l}<div class="th-sub"># · % del total</div></th>`).join('')}<th class="num">% aprobación</th><th class="num">% formalización</th></tr></thead>
+      <tbody>${L.map((x, i) => `<tr class="${x.t === 'SIN TIPO' ? 'salio' : ''}"><td data-et="Producto"><span class="muted">${i + 1}.</span> ${esc(tipoNom(x.t))}</td>${celdas(x, true)}</tr>`).join('')}
+      <tr class="tot"><td data-et="Producto">Total</td>${celdas(tot, false)}</tr></tbody></table>`;
+  } else {
+    // por persona: cada celda es lo que esa persona hizo en ese producto y qué % es de su propio total
+    const P = {};
+    for (const r of rows) { const p = (P[r.nit] ||= { n: r.promotor, nit: r.nit, rs: [] }); p.rs.push(r); }
+    const val = (o) => (o ? o[ord] : 0), dos = ord === 'monto' || ord === 'formalizados';
+    const gente = Object.values(P).map((p) => { const t = sumaTipo(p.rs), m = {}; for (const x of L) m[x.t] = sumaTipo(p.rs.filter((r) => r.tipo === x.t)); return { ...p, t, m }; })
+      .filter((p) => val(p.t) > 0).sort((a, b) => a.nit.startsWith('(sin') - b.nit.startsWith('(sin') || val(b.t) - val(a.t));
+    const cols = L.filter((x) => gente.some((p) => val(p.m[x.t]) > 0)), totG = gente.reduce((a, p) => a + val(p.t), 0);
+    const par = (o) => (ord === 'monto' ? `<b>${fM(o.monto)}</b><span class="c2">${fN(o.formalizados)} créd.</span>` : `<b>${fN(o.formalizados)} créd.</b><span class="c2">${fM(o.monto)}</span>`);
+    const nomOrd = TIPO_COLS.find((c) => c[0] === ord)[1];
+    tabla = gente.length ? `<table class="t resp tdia tipos"><thead><tr><th>Asesor</th><th class="num col-ord">Total<div class="th-sub">${dos ? 'C$ · # créditos' : esc(nomOrd)} · % del equipo</div></th>
+      ${cols.map((x) => `<th class="num">${esc(tipoNom(x.t))}<div class="th-sub">${dos ? 'C$ · # · ' : ''}% de su total</div></th>`).join('')}</tr></thead><tbody>
+      ${gente.map((p, i) => `<tr class="${p.nit.startsWith('(sin') ? 'salio' : ''}"><td data-et="Asesor"><span class="muted">${i + 1}.</span> ${esc(p.n)}</td>
+        <td class="num col-ord" data-et="Total">${dos ? par(p.t) : `<b>${fmt(ord, val(p.t))}</b>`}<span class="c2">${fP(totG ? val(p.t) / totG : null)} del equipo</span></td>
+        ${cols.map((x) => { const o = p.m[x.t], v = val(o); return v ? `<td class="num" data-et="${esc(tipoNom(x.t))}">${dos ? par(o) : `<b>${fmt(ord, v)}</b>`}<span class="c2">${fP(v / val(p.t))}</span></td>` : `<td class="num muted" data-et="${esc(tipoNom(x.t))}">—</td>`; }).join('')}</tr>`).join('')}
+      <tr class="tot"><td>Total (${gente.length} personas)</td><td class="num">${dos ? par(sumaTipo(rows)) : fmt(ord, totG)}</td>${cols.map((x) => { const o = sumaTipo(rows.filter((r) => r.tipo === x.t)); return `<td class="num">${dos ? par(o) : fmt(ord, val(o))}</td>`; }).join('')}</tr>
+      </tbody></table>` : `<p class="muted">Nadie tiene ${esc(nomOrd.toLowerCase())} en el mes.</p>`;
+  }
+  return `<div class="caja">${cab}${ctrl}<div class="tabla-wrap">${tabla}</div>
+    <p class="small muted">${vista === 'persona' ? 'Las solicitudes, aprobados y rechazos salen del asesor de la bitácora; los formalizados y el C$, del promotor de la colocación.'
+      : 'Aprobados = formalizados + aprobados sin formalizar + pre-análisis + TUD. Formalizados y C$ salen de la colocación del mes; las solicitudes, de las creadas en el mes.'}</p></div>`;
+}
+
+// ---- 2. ¿cuánta gente está colocando?
+const RITMO = { diario: ['Casi todos los días', 'ok'], cada2: ['Cada 2 días', 'info'], cada3: ['Cada 3 días o más', 'warn'], sin: ['Sin colocar', 'bad'] };
+function cajaGente(eq) {
+  const M = S.M, ok_ = entraEn(eq), sal = Object.fromEntries(S.D.sal.map((s) => [s.nit, s]));
+  const habMes = M.cal.filter((c) => c.peso > 0 && c.fecha <= M.hasta).map((c) => c.fecha);
+  const habSem = habMes.filter((f) => M.semDe[f] === M.semAct);
+  let modo = S.hallModo || 'semana';
+  const sinDiasSem = modo === 'semana' && !habSem.length;
+  if (sinDiasSem) modo = 'mes';
+  const per = modo === 'semana' ? new Set(habSem) : new Set(habMes), D = per.size;
+  const A = {};
+  for (const m of S.D.metasA) if (ok_(m.equipo, m.nit)) A[m.nit] = { nit: m.nit, nombre: m.nombre, equipo: M.destino(m.equipo), meta: +m.meta_monto, dias: new Set(), diasMes: new Set(), real: 0, n: 0, realMes: 0, nMes: 0 };
+  for (const r of S.D.ases) if (ok_(r.equipo, r.nit)) {
+    const a = (A[r.nit] ||= { nit: r.nit, nombre: r.promotor, equipo: M.destino(r.equipo), meta: 0, dias: new Set(), diasMes: new Set(), real: 0, n: 0, realMes: 0, nMes: 0 });
+    a.realMes += +r.real; a.nMes += +r.creditos; if (+r.real > 0) a.diasMes.add(r.fecha);
+    if (per.has(r.fecha) || (modo === 'mes')) { a.real += +r.real; a.n += +r.creditos; if (+r.real > 0 && per.has(r.fecha)) a.dias.add(r.fecha); }
+  }
+  const L = Object.values(A).filter((a) => !a.nit.startsWith('SIN NIT') || a.realMes);
+  for (const a of L) {
+    a.fuera = !!sal[a.nit] || a.nit.startsWith('SIN NIT');
+    const n = a.dias.size;
+    a.ritmo = !n ? 'sin' : D / n <= 1.15 ? 'diario' : D / n <= 2.3 ? 'cada2' : 'cada3';
+  }
+  L.sort((a, b) => a.fuera - b.fuera || b.dias.size - a.dias.size || b.real - a.real);
+  const act = L.filter((a) => !a.fuera), cuenta = (k) => act.filter((a) => a.ritmo === k).length;
+  const prom = act.length ? act.reduce((s, a) => s + a.dias.size, 0) / act.length : 0;
+  const tile = (k) => `<div class="tile r-${RITMO[k][1]}"><div class="big">${fN(cuenta(k))}</div><div class="t">${RITMO[k][0]}</div></div>`;
+  const conMeta = L.some((a) => a.meta);
+  const tabla = `<table class="t resp tdia"><thead><tr><th>Persona</th>${eq in ZONAS || [TOTAL, CDN].includes(eq) ? '<th>Equipo</th>' : ''}<th>Días con colocación</th><th>Ritmo</th>
+      <th class="num">C$ ${modo === 'semana' ? 'semana' : 'mes'}</th><th class="num"># ${modo === 'semana' ? 'semana' : 'mes'}</th>${modo === 'semana' ? '<th class="num">C$ mes</th>' : ''}
+      ${conMeta ? '<th class="num">Meta mes</th><th class="num">% de la meta</th>' : ''}</tr></thead><tbody>
+    ${L.map((a) => `<tr class="${a.fuera ? 'salio' : ''}"><td data-et="Persona">${esc(a.nombre)}${sal[a.nit] ? ` <span class="etq">salió ${fFecha(sal[a.nit].fecha_salida)}</span>` : a.nit.startsWith('SIN NIT') ? ' <span class="etq">ya no está</span>' : ''}</td>
+      ${eq in ZONAS || [TOTAL, CDN].includes(eq) ? `<td data-et="Equipo">${esc(nom(a.equipo))}</td>` : ''}
+      <td data-et="Días con colocación"><span class="minibar"><i style="width:${D ? Math.min(100, (a.dias.size / D) * 100) : 0}%"></i></span> ${a.dias.size} de ${D}</td>
+      <td data-et="Ritmo">${a.fuera ? '<span class="etq">salió</span>' : `<span class="etq ${RITMO[a.ritmo][1]}">${RITMO[a.ritmo][0]}</span>`}</td>
+      <td class="num" data-et="C$">${fC(a.real)}</td><td class="num" data-et="#">${fN(a.n)}</td>${modo === 'semana' ? `<td class="num" data-et="C$ mes">${fC(a.realMes)}</td>` : ''}
+      ${conMeta ? `<td class="num" data-et="Meta mes">${a.meta ? fC(a.meta) : '—'}</td><td class="num" data-et="% de la meta">${a.meta ? sem(a.realMes / a.meta, M.esperado) : '—'}</td>` : ''}</tr>`).join('')}
+    </tbody></table>`;
+  return `<div class="caja"><div class="fm-cab"><h3>Números — ¿cuánta gente está colocando?</h3>
+      <div class="der"><div class="seg" role="group" aria-label="Período"><span>Ver</span>${[['semana', `Semana S${M.semAct}`], ['mes', 'Mes']].map(([k, t]) => `<button type="button" data-hmodo="${k}" class="${(S.hallModo || 'semana') === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <span>${D} ${D === 1 ? 'día hábil' : 'días hábiles'} con datos${modo === 'semana' ? ' esta semana' : ' en el mes'}</span></div></div>
+    ${sinDiasSem ? '<p class="small muted">La semana todavía no tiene días con datos: abajo, la constancia del mes.</p>' : ''}
+    <div class="tiles">${tile('diario')}${tile('cada2')}${tile('cada3')}${tile('sin')}
+      <div class="tile r-navy"><div class="big">${fN1(prom)}</div><div class="t">días con colocación en promedio (de ${D})</div></div></div>
+    ${!L.length ? '<p class="muted">Sin personas con meta o colocación en el mes.</p>' : L.length > 15 ? `<details class="gente"><summary>Ver las ${L.length} personas</summary><div class="tabla-wrap">${tabla}</div></details>` : `<div class="tabla-wrap">${tabla}</div>`}
+    <p class="small muted">Ritmo = días hábiles con datos ÷ días que colocó: casi todos los días (hasta 1.15), cada 2 días (hasta 2.3), cada 3 o más. Las personas que salieron no cuentan en los totales.</p></div>`;
+}
+
+// ---- 3. hallazgos de la semana
+const hijosHall = (eq) => (eq === TOTAL ? [...TARJETAS, ...CDNS] : eq === CDN ? ['Zona 1', 'Zona 2', ...CDNS] : eq in ZONAS ? CDNS.filter((e) => zonaDe(e) === eq) : []);
+function cajaHallazgos(eq) {
+  const M = S.M, c = compromiso(eq, M.semAct) || {}, propio = ![TOTAL, CDN].includes(eq), ed = propio && puedeEditar(eq) && !M.mesCerrado, dis = ed ? '' : 'disabled';
+  const quien = (x) => (x?.actualizado_por && S.nombres?.[x.actualizado_por] ? `${esc(S.nombres[x.actualizado_por])} · ` : '') + (x?.actualizado_en ? new Date(x.actualizado_en).toLocaleString('es-NI', { dateStyle: 'short', timeStyle: 'short' }) : '');
+  const hs = hijosHall(eq), items = hs.map((h) => [h, compromiso(h, M.semAct)]).filter(([, x]) => x && (x.hallazgo1 || x.hallazgo2 || x.hallazgo3));
+  const sin = hs.filter((h) => !items.some(([e]) => e === h)).map(nom);
+  return `<div class="caja"><div class="fm-cab"><h3>Hallazgos de la semana S${M.semAct}</h3><span class="muted small">${propio ? (ed ? '✎ Lo llena el equipo' : 'Solo lectura') : 'Lo que reportan sus equipos'}</span></div>
+    ${propio ? `<form id="fHall" class="hall">
+      <p class="small muted">Máximo 3. ¿Por qué se dio el resultado? No el número: la causa.</p>
+      ${[1, 2, 3].map((i) => `<label class="hall-fila"><span class="k">${i}</span><textarea id="h${i}" rows="2" maxlength="300" placeholder="${i === 1 ? 'Ej.: bajó la formalización porque…' : ''}" ${dis}>${esc(c['hallazgo' + i])}</textarea></label>`).join('')}
+      <div class="fila">${ed ? '<button class="btn">Guardar hallazgos</button>' : ''}${c.actualizado_en ? `<span class="small muted">Último cambio: ${quien(c)}</span>` : ''}
+        ${c.validado ? '<span class="etq ok">Ficha validada: si cambia algo, la validación se quita</span>' : ''}</div></form>` : ''}
+    ${hs.length ? `<div class="hall-hijos"><h4>${propio ? 'Lo que reportan sus CDN' : 'Por equipo'}</h4>
+      ${items.length ? items.map(([h, x]) => `<div class="hh"><b><a href="#" data-ficha="${esc(h)}">${esc(nom(h))}</a></b><ol>${[x.hallazgo1, x.hallazgo2, x.hallazgo3].filter(Boolean).map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
+        <small class="muted">${quien(x)}</small></div>`).join('') : '<p class="muted small">Todavía ninguno cargó hallazgos esta semana.</p>'}
+      ${sin.length && items.length ? `<p class="muted small">Sin hallazgos: ${esc(sin.join(', '))}</p>` : ''}</div>` : ''}</div>`;
+}
+
+function pintarHallazgos() {
+  if (!S.M.U[S.ficha]) S.ficha = TOTAL;
+  const eq = S.ficha;
+  if (!S.nombres) { S.nombres = {}; sb.from('tc_perfiles').select('id,nombre').then((r) => { for (const p of r.data || []) S.nombres[p.id] = p.nombre; if (S.vista === 'hallazgos') pintar(); }); }
+  const V = $('vHallazgos');
+  V.innerHTML = `${navEquipo(eq)}
+    ${cajaTipos(eq)}
+    ${cajaGente(eq)}
+    ${cajaHallazgos(eq)}
+    ${cajaAcciones(eq).replace('<h3>Acciones</h3>', `<div class="fm-cab"><h3>Acciones y seguimiento</h3><span class="muted small">${puedeEditar(eq) ? '✎ Agregue todas las que necesiten' : ''}</span></div>`)}`;
+  $('selFicha').onchange = (e) => { S.ficha = e.target.value; pintar(); };
+  V.querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; pintar(); }));
+  V.querySelectorAll('[data-tvista]').forEach((b) => (b.onclick = () => { S.tipoVista = b.dataset.tvista; pintar(); }));
+  V.querySelectorAll('[data-hmodo]').forEach((b) => (b.onclick = () => { S.hallModo = b.dataset.hmodo; pintar(); }));
+  const to = $('tipoOrd'); if (to) to.onchange = (e) => { S.tipoOrden = e.target.value; pintar(); };
+  const f = $('fHall');
+  if (f) f.onsubmit = async (e) => {
+    e.preventDefault();
+    const t = (i) => $('h' + i).value.trim() || null;
+    try {
+      ok(await sb.from('tc_compromisos_semana').upsert({ mes: S.D.mes, semana: S.M.semAct, equipo: eq, hallazgo1: t(1), hallazgo2: t(2), hallazgo3: t(3) }));
+      toast('Hallazgos guardados'); await cargar();
+    } catch (err) { toast('No se guardó: ' + errMsg(err), 5000); }
+  };
+  conectarAcciones(eq, V);
+}
+
 
 function cajaEmbudo(eq) {
   const bases = baseDe(eq), M = S.M;
@@ -1411,10 +1560,10 @@ function cajaAcciones(eq) {
       </form></details>` : ''}</div>`;
 }
 
-function conectarAcciones(eq) {
+function conectarAcciones(eq, cont = $('vHallazgos')) {
   const f = $('fAcc'); if (!f) return;
   const campos = { aTexto: 'texto', aResp: 'responsable', aIni: 'fecha_inicio', aFin: 'fecha_fin', aEst: 'estado', aMeta: 'meta', aReal: 'real', aPrin: 'principal', aCom: 'comentario' };
-  $('vFicha').querySelectorAll('[data-acc]').forEach((b) => (b.onclick = () => {
+  cont.querySelectorAll('[data-acc]').forEach((b) => (b.onclick = () => {
     const a = S.D.acc.find((x) => x.id === +b.dataset.acc);
     $('aId').value = a.id; for (const [id, k] of Object.entries(campos)) $(id).value = a[k] ?? '';
     $('aBorrar').hidden = false; $('detAcc').open = true; $('aTexto').focus();
