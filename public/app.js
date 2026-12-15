@@ -270,7 +270,9 @@ async function modeloAnterior() {
     }
     const M = modelo({ ...D, mes, finMes: fin, carga: { datos_hasta: corte }, cal, fer, metasA: [],
       diario: diario.filter((r) => r.fecha <= corte), ases: ases.filter((r) => r.fecha <= corte) });
-    return { mes, corte, U: M.U, nombre: MESES[+mes.slice(5, 7) - 1] };
+    // mes completo (para las tendencias de Números del equipo: equipos y ejecutivos día a día)
+    const F = modelo({ ...D, mes, finMes: fin, carga: { datos_hasta: fin }, cal, fer, metasA: [], diario, ases });
+    return { mes, corte, U: M.U, nombre: MESES[+mes.slice(5, 7) - 1], full: { U: F.U, cal: F.cal, dhMes: F.dhMes }, ases };
   } catch (err) { console.warn('Mes anterior no disponible', err); return null; }
 }
 // Variación contra el mes anterior al mismo corte (k: real o creditos)
@@ -336,11 +338,11 @@ const etqVenc = (v) => (v ? `<span class="etq ${v === 'vencida' ? 'bad' : 'warn'
 // ------------------------------------------------------------------ pintar
 function pintar() {
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.vista);
-  for (const [v, id] of [['marcador', 'vMarcador'], ['agenda', 'vAgenda'], ['ficha', 'vFicha'], ['compdia', 'vCompdia'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) $(id).hidden = S.vista !== v;
+  for (const [v, id] of [['marcador', 'vMarcador'], ['agenda', 'vAgenda'], ['ficha', 'vFicha'], ['compdia', 'vCompdia'], ['numeros', 'vNumeros'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) $(id).hidden = S.vista !== v;
   $('vPend').hidden = !(S.vista in EN_CONSTRUCCION);
   if (S.vista in EN_CONSTRUCCION) return pintarPendiente(S.vista);
   if (!S.M) return;
-  ({ marcador: pintarMarcador, agenda: pintarAgenda, ficha: pintarFicha, compdia: pintarCompdia, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
+  ({ marcador: pintarMarcador, agenda: pintarAgenda, ficha: pintarFicha, compdia: pintarCompdia, numeros: pintarNumeros, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
 }
 
 function medidor(real, meta, deberia, esperado = S.M.esperado) {
@@ -656,7 +658,6 @@ function pintarAgenda() {
 
 // Pestañas que se construirán después
 const EN_CONSTRUCCION = {
-  numeros: ['Números del equipo', 'Aquí se verán los números de cada asesor: colocación, meta, cumplimiento, frecuencia de colocación y ranking.'],
   cumplimiento: ['Cumplimiento de compromiso', 'Aquí se verá, por equipo, el compromiso de cada semana contra lo logrado, con la validación de Gerencia y el cierre de la semana.'],
 };
 function pintarPendiente(v) {
@@ -1132,6 +1133,210 @@ function conectarCompdia(hab) {
       if (eq && c) { const n = $('vCompdia').querySelector(`tr[data-eq="${CSS.escape(eq)}"] [data-c="${c}"]`); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch { /* number */ } } }
     }, 0);
   });
+}
+
+// ------------------------------------------------------------------ pestaña Números del equipo (tendencias)
+// Mismo contenido que "Tendencias" del tablero 4DX de referencia, con filtro por país, canal/equipo o ejecutivo.
+const DCORTO = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const fK = (v) => (v == null || isNaN(v) ? '—' : !v ? 'C$0' : Math.abs(v) >= 1e6 ? 'C$' + +(v / 1e6).toFixed(2) + 'M' : 'C$' + fN(v / 1e3) + 'k');
+function niceMax(v) { if (!(v > 0)) return 1; const p = 10 ** Math.floor(Math.log10(v)), n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; }
+
+// Ejecutivos del mes: PPTO + colocación (cédula = nit). Equipo = donde suma (Corporativo con su CDN asignado)
+function ejecutivos() {
+  const E = {};
+  for (const m of S.D.metasA) { const e = (E[m.nit] ||= { nit: m.nit, nombre: m.nombre, equipo: S.M.destino(m.equipo), meta: 0, metaN: 0 }); e.meta += +m.meta_monto; e.metaN += +m.meta_creditos; }
+  for (const r of S.D.ases) E[r.nit] ||= { nit: r.nit, nombre: r.promotor, equipo: S.M.destino(r.equipo), meta: 0, metaN: 0 };
+  const conReal = new Set(S.D.ases.filter((r) => +r.real > 0).map((r) => r.nit));
+  return Object.values(E).filter((e) => !e.nit.startsWith('SIN NIT') || conReal.has(e.nit)).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
+}
+const porDiaDe = (filas) => { const d = {}; for (const r of filas) { const x = (d[r.fecha] ||= { real: 0, creditos: 0 }); x.real += +r.real; x.creditos += +r.creditos; } return d; };
+
+// La unidad elegida: nombre, meta del mes y una función día -> {real, creditos, meta}, para este mes y el anterior
+function unidadNum() {
+  const M = S.M, MA = S.MA, F = S.num;
+  if (F.nivel === 'ejecutivo') {
+    const e = ejecutivos().find((x) => x.nit === F.nit);
+    if (!e) return null;
+    const act = porDiaDe(S.D.ases.filter((r) => r.nit === e.nit)), ant = MA ? porDiaDe(MA.ases.filter((r) => r.nit === e.nit)) : null;
+    const peso = Object.fromEntries(M.cal.map((c) => [c.fecha, c.peso]));
+    return { nombre: e.nombre, sub: `${tipoEq(e.equipo) || 'Equipo'} ${nom(e.equipo)}`, meta: e.meta, metaN: e.metaN,
+      dia: (f) => ({ ...(act[f] || { real: 0, creditos: 0 }), meta: M.dhMes ? (e.meta * (peso[f] || 0)) / M.dhMes : 0 }),
+      ant: ant && ((f) => ant[f] || { real: 0, creditos: 0 }) };
+  }
+  const eq = F.nivel === 'pais' ? TOTAL : F.eq, x = M.U[eq];
+  if (!x) return null;
+  return { nombre: lbl(eq), sub: tipoEq(eq), meta: x.meta, metaN: x.metaN, dia: (f) => x.dias[f] || { real: 0, creditos: 0, meta: 0 },
+    ant: MA?.full?.U[eq] ? (f) => MA.full.U[eq].dias[f] || { real: 0, creditos: 0 } : null };
+}
+
+// ---- gráficas SVG (un solo eje, marcas finas, tooltip al pasar el mouse) ----
+function svgBarras(items, aria, W = 820, H = 250) {
+  const L = 58, R = 10, T = 12, B = 30;
+  const max = niceMax(Math.max(1, ...items.map((i) => Math.max(i.value || 0, i.ref || 0))));
+  const bw = (W - L - R) / Math.max(items.length, 1), y = (v) => T + (H - T - B) * (1 - v / max);
+  let g = '';
+  for (let k = 0; k <= 4; k++) { const v = (max * k) / 4, yy = y(v); g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="grid"/><text x="${L - 8}" y="${yy + 4}" class="ax" text-anchor="end">${fK(v)}</text>`; }
+  const paso = Math.ceil(items.length / 16);
+  const barras = items.map((it, i) => {
+    const w = Math.max(2, Math.min(bw * 0.64, 34)), x = L + i * bw + (bw - w) / 2, yy = y(it.value || 0), h = Math.max(0, H - B - yy), r = Math.min(4, w / 2, h);
+    const path = h > 0 ? `M${x},${H - B} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + w - r} Q${x + w},${yy} ${x + w},${yy + r} V${H - B} Z` : '';
+    const ref = it.ref ? `<line x1="${L + i * bw + 3}" x2="${L + (i + 1) * bw - 3}" y1="${y(it.ref)}" y2="${y(it.ref)}" class="ref"/>` : '';
+    const et = i % paso === 0 ? `<text x="${L + i * bw + bw / 2}" y="${H - B + 16}" class="ax" text-anchor="middle">${esc(it.label)}</text>` : '';
+    return `<g class="hit" data-tip="${esc(it.tip)}"><rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent"/>${path ? `<path d="${path}" class="s1${it.bajo ? ' bajo' : ''}"/>` : ''}${ref}</g>${et}`;
+  }).join('');
+  return `<div class="chart">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${g}<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="axis"/>${barras}</svg><div class="tip" hidden></div></div>`;
+}
+function svgLineas(labels, series, aria) {
+  const W = 820, H = 270, L = 58, R = 96, T = 12, B = 30, n = labels.length;
+  const max = niceMax(Math.max(1, ...series.flatMap((s) => s.values).filter((v) => v != null)));
+  const x = (i) => L + (W - L - R) * (n <= 1 ? 0 : i / (n - 1)), y = (v) => T + (H - T - B) * (1 - v / max);
+  let g = '';
+  for (let k = 0; k <= 4; k++) { const v = (max * k) / 4, yy = y(v); g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="grid"/><text x="${L - 8}" y="${yy + 4}" class="ax" text-anchor="end">${fK(v)}</text>`; }
+  labels.forEach((l, i) => { if (i % Math.ceil(n / 12) === 0 || i === n - 1) g += `<text x="${x(i)}" y="${H - B + 16}" class="ax" text-anchor="middle">${esc(l)}</text>`; });
+  // nombre al final de cada línea, sin encimarse
+  const fin = series.map((s) => { let u = null; s.values.forEach((v, i) => { if (v != null) u = [x(i), y(v)]; }); return u; });
+  const ys = fin.map((u) => u?.[1]);
+  for (let a = 0; a < ys.length; a++) for (let b = 0; b < ys.length; b++) if (a !== b && ys[a] != null && ys[b] != null && Math.abs(ys[a] - ys[b]) < 13 && ys[a] >= ys[b]) ys[a] = ys[b] + 13;
+  const lineas = series.map((s, k) => {
+    let d = '';
+    s.values.forEach((v, i) => { if (v != null) d += (d ? ' L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1); });
+    const u = fin[k];
+    return `<path d="${d}" class="ln ${s.cls}${s.dash ? ' dash' : ''}" fill="none"/>${u ? `<circle cx="${u[0]}" cy="${u[1]}" r="4" class="dot ${s.cls}"/><text x="${u[0] + 8}" y="${ys[k] + 4}" class="lab">${esc(s.name)}</text>` : ''}`;
+  }).join('');
+  const w = (W - L - R) / Math.max(n - 1, 1);
+  const hits = labels.map((l, i) => `<g class="hit" data-x="${x(i)}" data-tip="${esc(`<b>${esc(l)}</b>` + series.map((s) => (s.values[i] != null ? `<br>${esc(s.name)}: ${fC(s.values[i])}` : '')).join(''))}">
+    <rect x="${x(i) - w / 2}" y="${T}" width="${w}" height="${H - T - B}" fill="transparent"/></g>`).join('');
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${g}<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="axis"/>
+    <line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/>${lineas}${hits}</svg><div class="tip" hidden></div></div>
+    <div class="chart-ley">${series.map((s) => `<span><i class="sw ${s.cls}${s.dash ? ' dash' : ''}"></i>${esc(s.name)}</span>`).join('')}</div>`;
+}
+function activarTips(root) {
+  root.querySelectorAll('.chart').forEach((ch) => {
+    const tip = ch.querySelector('.tip'), cross = ch.querySelector('.cross');
+    const mostrar = (g, ev) => {
+      tip.innerHTML = g.dataset.tip; tip.hidden = false;
+      const r = ch.getBoundingClientRect(), p = ev.touches ? ev.touches[0] : ev;
+      tip.style.left = Math.min(Math.max(p.clientX - r.left + 12, 4), r.width - tip.offsetWidth - 4) + 'px';
+      tip.style.top = Math.max(p.clientY - r.top - tip.offsetHeight - 10, 4) + 'px';
+      ch.querySelectorAll('.hit.on').forEach((h) => h.classList.remove('on')); g.classList.add('on');
+      if (cross && g.dataset.x) { cross.setAttribute('x1', g.dataset.x); cross.setAttribute('x2', g.dataset.x); cross.setAttribute('visibility', 'visible'); }
+    };
+    ch.querySelectorAll('.hit').forEach((g) => { g.addEventListener('mousemove', (ev) => mostrar(g, ev)); g.addEventListener('touchstart', (ev) => mostrar(g, ev), { passive: true }); });
+    ch.querySelector('svg').addEventListener('mouseleave', () => { tip.hidden = true; ch.querySelectorAll('.hit.on').forEach((h) => h.classList.remove('on')); if (cross) cross.setAttribute('visibility', 'hidden'); });
+  });
+}
+
+function pintarNumeros() {
+  const M = S.M, MA = S.MA, hoy = M.hasta;
+  // filtro: país, canal/equipo o ejecutivo (un líder empieza en su equipo)
+  const equipos = [CDN, 'Zona 1', 'Zona 2', ...CDNS, CORP, ...CANALES];
+  if (!S.num) {
+    const mio = equipos.find((e) => S.misEquipos.includes(e));
+    S.num = { nivel: !esGerencia() && mio ? 'canal' : 'pais', eq: mio || CANALES[0], eqF: '', nit: '' };
+  }
+  const F = S.num, ejs = ejecutivos(), ejsF = F.eqF ? ejs.filter((e) => e.equipo === F.eqF || zonaDe(e.equipo) === F.eqF || (F.eqF === CDN && (CDNS.includes(e.equipo) || e.equipo === CORP))) : ejs;
+  if (F.nivel === 'ejecutivo' && !ejsF.some((e) => e.nit === F.nit)) F.nit = ejsF[0]?.nit || '';
+  const optEq = (sel, l) => l.map((e) => `<option value="${esc(e)}" ${e === sel ? 'selected' : ''}>${esc(lbl(e))}</option>`).join('');
+  const grupos = (sel) => `<optgroup label="Consolidados">${optEq(sel, [CDN, 'Zona 1', 'Zona 2'])}</optgroup><optgroup label="Centros de negocio">${optEq(sel, [...CDNS, CORP])}</optgroup><optgroup label="Canales">${optEq(sel, CANALES)}</optgroup>`;
+  const filtro = `<div class="mc-barra">
+    <div class="seg" role="group" aria-label="Ver por"><span>Ver por</span>${[['pais', 'País'], ['canal', 'Canal / equipo'], ['ejecutivo', 'Ejecutivo']].map(([k, t]) => `<button type="button" data-nivel="${k}" class="${F.nivel === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    ${F.nivel === 'canal' ? `<label class="mc-sel">Equipo <select id="nEq">${grupos(F.eq)}</select></label>` : ''}
+    ${F.nivel === 'ejecutivo' ? `<label class="mc-sel">Equipo <select id="nEqF"><option value="">Todos</option>${grupos(F.eqF)}</select></label>
+      <label class="mc-sel">Ejecutivo <select id="nNit">${ejsF.map((e) => `<option value="${esc(e.nit)}" ${e.nit === F.nit ? 'selected' : ''}>${esc(e.nombre)} · ${esc(nom(e.equipo))}</option>`).join('') || '<option value="">Sin ejecutivos</option>'}</select></label>` : ''}
+    <span class="chip">Datos al <b>${+hoy.slice(8, 10)}-${MESES[+hoy.slice(5, 7) - 1].slice(0, 3)}</b></span></div>`;
+  const u = unidadNum();
+  if (!u) { $('vNumeros').innerHTML = filtro + '<div class="caja"><p class="muted">No hay datos para esta selección.</p></div>'; conectarNumeros(); return; }
+
+  const dias = M.cal.map((c) => c.fecha), conDato = M.cal.filter((c) => c.fecha <= hoy);
+  const v = (f) => u.dia(f);
+  const real = conDato.reduce((a, c) => a + v(c.fecha).real, 0), cred = conDato.reduce((a, c) => a + v(c.fecha).creditos, 0);
+  // 1. acumulado vs meta vs mes anterior (alineado por día hábil, no por fecha)
+  const antCal = MA?.full?.cal || [], prevAcum = [];
+  if (u.ant) { let w = 0, a = 0; for (const c of antCal) { w += c.peso; a += u.ant(c.fecha).real; prevAcum.push([w, a]); } }
+  const prevEn = (w) => { let r = null; for (const [pw, a] of prevAcum) { if (pw <= w + 1e-9) r = a; else break; } return r; };
+  const dhAnt = antCal.reduce((a, c) => a + c.peso, 0);
+  let w = 0, acum = 0, acumMeta = 0;
+  const sAct = [], sMeta = [], sPrev = [], labs = [];
+  for (const c of M.cal) {
+    w += c.peso; acumMeta += v(c.fecha).meta || 0;
+    if (c.fecha <= hoy) acum += v(c.fecha).real;
+    labs.push(`${+c.fecha.slice(8)} ${MESES[+c.fecha.slice(5, 7) - 1].slice(0, 3)}`);
+    sAct.push(c.fecha <= hoy ? acum : null); sMeta.push(u.meta ? acumMeta : null);
+    sPrev.push(u.ant && w <= dhAnt + 1e-9 ? prevEn(w) : null);
+  }
+  const series = [{ name: 'Real', values: sAct, cls: 's1' }];
+  if (u.ant && prevAcum.length) series.push({ name: MA.nombre.replace(/^./, (l) => l.toUpperCase()), values: sPrev, cls: 's2' });
+  if (u.meta) series.push({ name: 'Meta', values: sMeta, cls: 'sm', dash: true });
+  const antCorte = u.ant ? prevEn(M.dhTrans) : null, vs = antCorte ? real / antCorte - 1 : null;
+
+  // 2. colocación por día (la raya es la meta del día)
+  const habHasta = conDato.filter((c) => c.peso > 0 || v(c.fecha).real > 0).map((c) => c.fecha);
+  const barrasDia = habHasta.map((f) => {
+    const d = v(f), meta = d.meta || 0;
+    return { label: `${DCORTO[dia(f)]} ${+f.slice(8)}`, value: d.real, ref: meta, bajo: meta && d.real < meta,
+      tip: `<b>${DCORTO[dia(f)]} ${ddmm(f)}</b><br>${fC(d.real)} · ${fN(d.creditos)} créditos${meta ? `<br>Meta del día: ${fC(meta)} (${fP(d.real / meta)})` : ''}` };
+  });
+  // 3. mejores días
+  const top = habHasta.map((f) => ({ f, d: v(f) })).filter((o) => o.d.real > 0).sort((a, b) => b.d.real - a.d.real).slice(0, 5);
+  // 4. promedio por día de la semana (este mes y el anterior)
+  const pd = Array.from({ length: 7 }, () => ({ m: 0, n: 0 }));
+  for (const c of conDato) if (c.peso > 0) { pd[dia(c.fecha)].m += v(c.fecha).real; pd[dia(c.fecha)].n++; }
+  if (u.ant) for (const c of antCal) if (c.peso > 0) { pd[dia(c.fecha)].m += u.ant(c.fecha).real; pd[dia(c.fecha)].n++; }
+  const prom = [1, 2, 3, 4, 5, 6].map((k) => ({ label: DCORTO[k], value: pd[k].n ? pd[k].m / pd[k].n : 0,
+    tip: `<b>${DCORTO[k]}</b><br>Promedio ${fC(pd[k].n ? pd[k].m / pd[k].n : 0)} por día<br>${pd[k].n} días con datos` }));
+  const mejorDS = prom.reduce((a, b) => (b.value > a.value ? b : a), prom[0]);
+  // 5. semanas
+  const semRows = Object.values(M.semanas).map((s) => {
+    const ds = M.cal.filter((c) => c.semana === s.semana), fut = s.desde > hoy;
+    const meta = ds.reduce((a, c) => a + (v(c.fecha).meta || 0), 0), r = ds.filter((c) => c.fecha <= hoy).reduce((a, c) => a + v(c.fecha).real, 0);
+    const n = ds.filter((c) => c.fecha <= hoy).reduce((a, c) => a + v(c.fecha).creditos, 0), dhT = ds.filter((c) => c.fecha <= hoy).reduce((a, c) => a + c.peso, 0);
+    return { s, meta, r, n, fut, dhT, cerrada: s.hasta <= hoy, pct: fut || !meta ? null : r / meta, esp: s.dh ? dhT / s.dh : 0 };
+  });
+  const cerradas = semRows.filter((x) => x.cerrada && x.pct != null), mejor = cerradas.length ? cerradas.reduce((a, b) => (b.pct > a.pct ? b : a)) : null;
+  const nomAntC = MA ? MA.nombre.replace(/^./, (l) => l.toUpperCase()) : '';
+
+  $('vNumeros').innerHTML = filtro + `
+    <div class="kpis">
+      <div class="kpi"><div class="et">${esc(u.nombre)}${u.sub ? ` · <span class="muted">${esc(u.sub)}</span>` : ''}</div><div class="cifra">${fM(real)}</div><div class="small">${u.meta ? `de ${fC(u.meta)} · ${sem(real / u.meta, M.esperado)}` : 'sin meta en el PPTO'}</div></div>
+      <div class="kpi"><div class="et">Créditos</div><div class="cifra">${fN(cred)}</div><div class="small">${u.metaN ? `de ${fN(u.metaN)} · ${sem(cred / u.metaN, M.esperado)}` : ''}</div></div>
+      <div class="kpi"><div class="et">vs ${esc(nomAntC || 'mes anterior')} al mismo corte</div><div class="cifra">${vs != null ? fVs(vs) : '—'}</div><div class="small">${antCorte ? `${fC(antCorte)} → ${fC(real)}` : 'sin datos del mes anterior'}</div></div>
+      <div class="kpi"><div class="et">Mejor día</div><div class="cifra">${top[0] ? fM(top[0].d.real) : '—'}</div><div class="small">${top[0] ? `${DCORTO[dia(top[0].f)]} ${ddmm(top[0].f)}` : ''}</div></div>
+      <div class="kpi"><div class="et">Día de la semana más fuerte</div><div class="cifra">${mejorDS.value ? mejorDS.label : '—'}</div><div class="small">${mejorDS.value ? fC(mejorDS.value) + ' en promedio' : ''}</div></div>
+    </div>
+    <div class="caja"><div class="fm-cab"><h3>Avance acumulado del mes vs meta${series.some((s) => s.cls === 's2') ? ' y vs ' + esc(nomAntC) : ''}</h3>
+      <span class="muted small">${esc(u.nombre)} · ${antCorte ? `al mismo corte de días hábiles: ${fVs(vs)} vs ${esc(nomAntC)}` : 'sin datos del mes anterior'}</span></div>
+      ${svgLineas(labs, series, 'Colocación acumulada del mes')}
+      <p class="small muted">Meta = meta del mes repartida por día hábil. ${u.ant ? esc(nomAntC) + ' va alineado por día hábil (no por fecha).' : ''}</p></div>
+    <div class="caja"><div class="fm-cab"><h3>Colocación por día</h3><span class="muted small">La raya punteada es la meta del día (el sábado cuenta medio día) · barra más clara: abajo de la meta</span></div>
+      ${barrasDia.length ? svgBarras(barrasDia, 'Colocación por día') : '<p class="muted">Sin días con datos todavía.</p>'}
+      <details class="small"><summary>Ver los datos por día</summary><div class="tabla-wrap"><table class="t resp"><thead><tr><th>Día</th><th class="num">Colocación</th><th class="num">Créditos</th><th class="num">Meta del día</th><th class="num">% vs meta</th><th class="num">Acumulado</th></tr></thead><tbody>
+      ${habHasta.map((f) => { const d = v(f); return `<tr><td data-et="Día">${DCORTO[dia(f)]} ${ddmm(f)}</td><td class="num" data-et="Colocación">${fC(d.real)}</td><td class="num" data-et="Créditos">${fN(d.creditos)}</td>
+        <td class="num" data-et="Meta del día">${d.meta ? fC(d.meta) : '—'}</td><td class="num" data-et="% vs meta">${d.meta ? sem(d.real / d.meta, 1) : '—'}</td><td class="num" data-et="Acumulado">${fC(sAct[dias.indexOf(f)])}</td></tr>`; }).join('')}
+      </tbody></table></div></details></div>
+    <div class="dos">
+      <div class="caja"><h3>Mejores días del mes</h3><div class="tabla-wrap"><table class="t resp"><thead><tr><th>Día</th><th class="num">Colocación</th><th class="num">Créditos</th><th class="num">% vs meta del día</th></tr></thead><tbody>
+        ${top.map((o, i) => `<tr><td data-et="Día">${i === 0 ? '🏆 ' : ''}${DCORTO[dia(o.f)]} ${ddmm(o.f)}</td><td class="num" data-et="Colocación">${fC(o.d.real)}</td><td class="num" data-et="Créditos">${fN(o.d.creditos)}</td>
+          <td class="num" data-et="% vs meta del día">${o.d.meta ? sem(o.d.real / o.d.meta, 1) : '—'}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Sin colocación todavía</td></tr>'}
+      </tbody></table></div></div>
+      <div class="caja"><div class="fm-cab"><h3>¿Qué día de la semana colocamos más?</h3><span class="muted small">Promedio por día${u.ant ? `, ${esc(nomAntC)} y ${esc(MESES[+S.D.mes.slice(5, 7) - 1])}` : ''}</span></div>
+        ${svgBarras(prom, 'Promedio por día de la semana', 460, 240)}
+        <p class="small">${mejorDS.value ? `El día más fuerte es el <b>${mejorDS.label}</b> (${fC(mejorDS.value)} en promedio).` : 'Sin datos todavía.'}</p></div>
+    </div>
+    <div class="caja"><div class="fm-cab"><h3>Semanas del mes</h3><span class="muted small">${mejor ? `Mejor semana cerrada: <b>S${mejor.s.semana}</b> (${fP(mejor.pct)})` : 'Todavía no hay semanas cerradas'}</span></div>
+      <div class="tabla-wrap"><table class="t resp"><thead><tr><th>Semana</th><th class="num">Días háb.</th><th class="num">Meta</th><th class="num">Real</th><th class="num">% vs meta</th><th class="num">Créditos</th><th class="num">Promedio por día hábil</th></tr></thead><tbody>
+      ${semRows.map((x) => `<tr class="${x.s.semana === M.semAct ? 'total' : ''}"><td data-et="Semana">${mejor === x ? '⭐ ' : ''}S${x.s.semana} · ${rango(x.s)}</td><td class="num" data-et="Días háb.">${fN1(x.s.dh)}</td>
+        <td class="num" data-et="Meta">${x.meta ? fC(x.meta) : '—'}</td><td class="num" data-et="Real">${x.fut ? '—' : fC(x.r)}</td><td class="num" data-et="% vs meta">${x.pct == null ? '—' : sem(x.pct, x.cerrada ? 1 : x.esp)}</td>
+        <td class="num" data-et="Créditos">${x.fut ? '—' : fN(x.n)}</td><td class="num" data-et="Promedio por día hábil">${x.fut || !x.dhT ? '—' : fC(x.r / x.dhT)}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  activarTips($('vNumeros'));
+  conectarNumeros();
+}
+function conectarNumeros() {
+  const V = $('vNumeros'), F = S.num;
+  V.querySelectorAll('[data-nivel]').forEach((b) => (b.onclick = () => { F.nivel = b.dataset.nivel; pintar(); }));
+  const on = (id, fn) => { const el = $(id); if (el) el.onchange = (e) => { fn(e.target.value); pintar(); }; };
+  on('nEq', (x) => (F.eq = x)); on('nEqF', (x) => { F.eqF = x; F.nit = ''; }); on('nNit', (x) => (F.nit = x));
 }
 
 function cajaSemanas(eq) {
