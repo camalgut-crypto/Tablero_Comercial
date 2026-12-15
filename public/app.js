@@ -336,11 +336,11 @@ const etqVenc = (v) => (v ? `<span class="etq ${v === 'vencida' ? 'bad' : 'warn'
 // ------------------------------------------------------------------ pintar
 function pintar() {
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.vista);
-  for (const [v, id] of [['marcador', 'vMarcador'], ['agenda', 'vAgenda'], ['ficha', 'vFicha'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) $(id).hidden = S.vista !== v;
+  for (const [v, id] of [['marcador', 'vMarcador'], ['agenda', 'vAgenda'], ['ficha', 'vFicha'], ['compdia', 'vCompdia'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) $(id).hidden = S.vista !== v;
   $('vPend').hidden = !(S.vista in EN_CONSTRUCCION);
   if (S.vista in EN_CONSTRUCCION) return pintarPendiente(S.vista);
   if (!S.M) return;
-  ({ marcador: pintarMarcador, agenda: pintarAgenda, ficha: pintarFicha, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
+  ({ marcador: pintarMarcador, agenda: pintarAgenda, ficha: pintarFicha, compdia: pintarCompdia, config: pintarConfig, usuarios: pintarUsuarios })[S.vista]();
 }
 
 function medidor(real, meta, deberia, esperado = S.M.esperado) {
@@ -656,7 +656,6 @@ function pintarAgenda() {
 
 // Pestañas que se construirán después
 const EN_CONSTRUCCION = {
-  compdia: ['Compromiso del día', 'Aquí cada líder registrará lo que se compromete a formalizar cada día y verá el avance del día y de la semana.'],
   numeros: ['Números del equipo', 'Aquí se verán los números de cada asesor: colocación, meta, cumplimiento, frecuencia de colocación y ranking.'],
   cumplimiento: ['Cumplimiento de compromiso', 'Aquí se verá, por equipo, el compromiso de cada semana contra lo logrado, con la validación de Gerencia y el cierre de la semana.'],
 };
@@ -729,7 +728,6 @@ function pintarFicha() {
     </div>
     <div class="dos"><div>${cajaCompromiso(eq)}</div><div>${cajaSemanas(eq)}</div></div>
     ${cajaMciSemana(eq)}
-    ${cajaDia(eq)}
     ${eq.startsWith('Zona') ? `<div class="caja"><h3>CDN de ${esc(eq)}</h3>${tablaResumen(CDNS.filter((e) => zonaDe(e) === eq))}${hallazgosCdn(eq)}</div>` : ''}
     ${[TOTAL, CDN].includes(eq) ? `<div class="caja"><h3>Equipos</h3><p class="small muted">Use ▸ en CDN global y en cada zona para ver su detalle.</p>${tablaDet('fic', colsColocacion(), eq === CDN ? ['cdn'] : ['canales', 'cdn'])}</div>` : ''}
     <div class="dos"><div>${cajaEmbudo(eq)}</div><div>${cajaMedios(eq)}</div></div>
@@ -738,7 +736,7 @@ function pintarFicha() {
   $('vFicha').innerHTML = h;
   $('selFicha').onchange = (e) => { S.ficha = e.target.value; pintar(); };
   $('vFicha').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; pintar(); }));
-  conectarCompromiso(eq); conectarAcciones(eq); conectarDia(); conectarDetalle($('vFicha')); conectarBanda(eq);
+  conectarCompromiso(eq); conectarAcciones(eq); conectarDetalle($('vFicha')); conectarBanda(eq);
   const sm = $('selMedio'); if (sm) sm.onchange = (e) => { S.medio = e.target.value; pintar(); };
 }
 
@@ -836,7 +834,7 @@ function cajaMciSemana(eq) {
       <th class="num">Falta sem.</th><th class="num">Meta mes</th><th class="num">Acum. mes</th><th class="num">% alcance mes</th>
       <th class="num">Proyec. cierre</th><th class="num">Falta mes</th></tr></thead><tbody>${filas}</tbody></table></div>
     <p class="small muted">Compromiso = suma del compromiso del día de la S${ss}${cd ? `: ${cd.n} de ${cd.de} cargados (${cd.eqs > 1 ? `${cd.eqs} equipos × ` : ''}${cd.dias} días hábiles)` : ': todavía no se ha cargado ninguno'}.
-      Sale de lo que cada equipo carga en <b>Compromiso del día</b>. El % y lo que falta del compromiso cuentan solo lo colocado por los equipos en los días que se comprometieron.${cs?.monto != null ? ` Compromiso semanal declarado: ${fC(cs.monto)}${cd ? ` (${cd.monto >= cs.monto ? 'los días suman ' + fC(cd.monto - cs.monto) + ' más' : 'faltan ' + fC(cs.monto - cd.monto) + ' en los días'})` : ''}.` : ''}
+      Sale de lo que cada equipo carga en la pestaña <a href="#" data-vista="compdia">Compromiso del día</a>. El % y lo que falta del compromiso cuentan solo lo colocado por los equipos en los días que se comprometieron.${cs?.monto != null ? ` Compromiso semanal declarado: ${fC(cs.monto)}${cd ? ` (${cd.monto >= cs.monto ? 'los días suman ' + fC(cd.monto - cs.monto) + ' más' : 'faltan ' + fC(cs.monto - cd.monto) + ' en los días'})` : ''}.` : ''}
       Los % de la semana se pintan contra lo esperado al corte de la semana; el % de alcance, contra lo esperado del mes.</p>
     ${sa ? `<div class="fm-ant"><b>Semana anterior (S${sa} · ${rango(wa.sm)})</b>
       ${ca ? `<span>Compromiso ${fC(ca.monto)} · real ${fC(ca.real)}</span> ${sem(ca.monto ? ca.real / ca.monto : null, 1)} <span>${ca.real >= ca.monto ? '✔ cumplió' : '✘ no cumplió'}</span>
@@ -876,6 +874,7 @@ async function foto(id, nombre) {
 }
 
 function conectarBanda(eq) {
+  $('vFicha').querySelectorAll('[data-vista]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.compdiaEq = eq; S.vista = el.dataset.vista; pintar(); }));
   const b = $('btnValidarFicha'); if (b) b.onclick = () => validarCompromiso(eq);
   $('vFicha').querySelectorAll('[data-foto]').forEach((el) => (el.onclick = () => foto(el.dataset.foto, `MCI_${eq}_S${S.M.semAct}_${S.M.hasta}`)));
 }
@@ -997,9 +996,27 @@ function cajaDia(eq) {
     <th class="num">Semana: real de lo comprometido</th><th></th></tr></thead><tbody>${filas}</tbody></table></div>${total}</div>`;
 }
 
-function conectarDia() {
-  $('vFicha').querySelectorAll('[data-dia]').forEach((b) => (b.onclick = () => { S.dia = b.dataset.dia; pintar(); }));
-  $('vFicha').querySelectorAll('.dG').forEach((b) => (b.onclick = async () => {
+// Pestaña Compromiso del día: se elige la unidad (país, CDN global, zona o un equipo) y se ve/carga cada equipo que la forma
+function pintarCompdia() {
+  const unidades = [TOTAL, CDN, 'Zona 1', 'Zona 2', ...CDNS, CORP, ...CANALES];
+  if (!unidades.includes(S.compdiaEq)) {
+    const mios = unidades.filter((e) => S.misEquipos.includes(e));
+    S.compdiaEq = esGerencia() || !mios.length ? TOTAL : mios.find((e) => e in ZONAS) || (mios.length > 1 ? TOTAL : mios[0]);
+  }
+  const eq = S.compdiaEq, grupo = (l) => l.map((e) => `<option value="${esc(e)}" ${e === eq ? 'selected' : ''}>${puedeEditarDia(e) && hojas(e).length === 1 ? '✎ ' : ''}${esc(lbl(e))}</option>`).join('');
+  $('vCompdia').innerHTML = `<div class="fb-nav"><label class="mc-sel">Ver <select id="selCompdia">
+      <optgroup label="Consolidados">${grupo([TOTAL, CDN, 'Zona 1', 'Zona 2'])}</optgroup>
+      <optgroup label="Centros de negocio">${grupo([...CDNS, CORP])}</optgroup><optgroup label="Canales">${grupo(CANALES)}</optgroup></select></label>
+      <span class="muted small">Lo que se carga aquí suma al compromiso de la semana en la tabla MCI de cada ficha.</span></div>
+    ${cajaDia(eq)}`;
+  $('selCompdia').onchange = (e) => { S.compdiaEq = e.target.value; pintar(); };
+  $('vCompdia').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.compdiaEq = el.dataset.ficha; pintar(); }));
+  conectarDia($('vCompdia'));
+}
+
+function conectarDia(cont) {
+  cont.querySelectorAll('[data-dia]').forEach((b) => (b.onclick = () => { S.dia = b.dataset.dia; pintar(); }));
+  cont.querySelectorAll('.dG').forEach((b) => (b.onclick = async () => {
     const tr = b.closest('tr'), v = (c) => tr.querySelector(c).value;
     try {
       ok(await sb.from('tc_compromisos_dia').upsert({ fecha: S.dia, equipo: tr.dataset.eq, monto: v('.dM') === '' ? null : +v('.dM'),
