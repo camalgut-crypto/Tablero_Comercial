@@ -226,8 +226,9 @@ async function cargar() {
       todo('tc_acciones'), todo('tc_salidas'), todo('tc_compromisos_dia', entre),
       todo('tc_config', (q) => q.in('clave', ['corporativo_zonas', 'corporativo_coberturas'])),
     ]);
-    const [tipos, tiempos] = await Promise.all([todo('tc_tipos', delMes).catch(() => null), todo('tc_tiempos', delMes).catch(() => null)]);
-    S.D = { carga, mes, finMes, tipos, tiempos, cal, diario, ases, emb, med, metasA, asignaciones: asig.filter((a) => a.equipo !== CORP), fer, comp, acc, sal, compDia, corpZonas: cfgCorp.find((c) => c.clave === 'corporativo_zonas')?.valor || {},
+    const [tipos, tiempos, rech] = await Promise.all([todo('tc_tipos', delMes).catch(() => null), todo('tc_tiempos', delMes).catch(() => null),
+      todo('tc_rechazos', delMes).catch(() => null)]);
+    S.D = { carga, mes, finMes, tipos, tiempos, rech, cal, diario, ases, emb, med, metasA, asignaciones: asig.filter((a) => a.equipo !== CORP), fer, comp, acc, sal, compDia, corpZonas: cfgCorp.find((c) => c.clave === 'corporativo_zonas')?.valor || {},
       corpCob: cfgCorp.find((c) => c.clave === 'corporativo_coberturas')?.valor || [] };
     S.M = modelo(S.D);
     S.MA = await modeloAnterior();
@@ -1616,6 +1617,67 @@ function cajaTiempos(eq) {
       La solicitud no trae hora en Genesis, por eso la primera etapa se mide en días y no en horas. En verde o rojo: mejor o peor que el total ${esc(eq in ZONAS ? 'de la zona' : eq === TOTAL ? 'del país' : 'del equipo')}.</p></div>`;
 }
 
+// ---- rechazos del mes (tabla tc_rechazos): solicitudes creadas en el mes y rechazadas, con las reglas del motor
+const RC_CATS = ['resc', 'manchas', 'mult', 'no', 'sd', 'analista'];
+const RC_COLS = RC_CATS.filter((c) => c !== 'sd'); // "sin detalle" es mínimo: solo en los recuadros
+function sumaRech(rows) {
+  const o = { n: 0, motor: 0, cat: {}, regla: {}, causa: {} };
+  for (const r of rows) {
+    const n = +r.n;
+    if (r.clase === 'cat') { o.n += n; o.cat[r.valor] = (o.cat[r.valor] || 0) + n; if (r.valor !== 'analista') o.motor += n; }
+    else if (r.clase === 'regla') o.regla[r.valor] = (o.regla[r.valor] || 0) + n;
+    else if (r.clase.startsWith('causa_')) { const k = r.clase.slice(6) + '|' + r.valor; o.causa[k] = (o.causa[k] || 0) + n; }
+  }
+  o.top = Object.entries(o.regla).sort((a, b) => b[1] - a[1])[0] || null;
+  return o;
+}
+function cajaRechazos(eq) {
+  const cab = `<div class="fm-cab"><h3>🚫 Rechazos del mes — solicitudes creadas en el mes</h3><span class="muted small">Por qué se rechaza, según las reglas del motor</span></div>`;
+  if (!S.D.rech) return `<div class="caja">${cab}<p class="muted">Falta activar los rechazos del mes: hay que correr <b>supabase/2026-12-16_rechazos_mes.sql</b> en Supabase y volver a hacer la carga.</p></div>`;
+  const ok_ = entraEn(eq), rows = S.D.rech.filter((r) => ok_(r.equipo, r.nit));
+  if (!rows.length) return `<div class="caja">${cab}<p class="muted">${S.D.rech.length ? 'Sin rechazos en el mes para este equipo.' : 'Los rechazos aparecen con la próxima carga diaria.'}</p></div>`;
+  const solDe = (f) => (S.D.tipos ? S.D.tipos.filter((r) => f(r.equipo, r.nit)).reduce((a, r) => a + +r.solicitudes, 0) : null);
+  const T = sumaRech(rows), solT = solDe(ok_);
+  const subs = eq === TOTAL ? [...CANALES, ...ZONAS['Zona 1'], ...ZONAS['Zona 2'], CORP] : eq === CDN ? [...CDNS, CORP] : eq in ZONAS ? ZONAS[eq] : [];
+  const vista = S.rcVista === 'persona' || !subs.length ? 'persona' : 'equipo';
+  const L = vista === 'equipo'
+    ? subs.map((e) => { const f = entraEn(e); return { k: lbl(e), eq: e, o: sumaRech(rows.filter((r) => f(r.equipo, r.nit))), sol: solDe(f) }; })
+    : Object.values(rows.reduce((G, r) => ((G[r.nit] ||= []).push(r), G), {})).map((l) => ({ k: l[0].promotor, eq: subs.length ? l[0].equipo : null, sin: l[0].nit.startsWith('(sin'),
+      o: sumaRech(l), sol: solDe((e, n) => n === l[0].nit && ok_(e, n)) })).sort((a, b) => a.sin - b.sin || b.o.n - a.o.n);
+  const tasa = (o, sol) => (sol ? o.n / sol : null), tT = tasa(T, solT);
+  const vsT = (v) => (v == null ? '—' : `<span class="${tT == null ? '' : v > tT + 0.005 ? 'neg' : v < tT - 0.005 ? 'pos' : ''}">${fP(v, 0)}</span>`);
+  const nC = (o, c) => (o.cat[c] ? fN(o.cat[c]) : '<span class="muted">—</span>');
+  const fila = (g, tot) => `<td class="num" data-et="Solicitudes">${g.sol != null ? fN(g.sol) : '—'}</td>
+    <td class="num" data-et="Rechazadas"><b>${fN(g.o.n)}</b> <span class="small">· ${tot ? fP(tasa(g.o, g.sol), 0) : vsT(tasa(g.o, g.sol))}</span></td>
+    ${RC_COLS.map((c) => `<td class="num" data-et="${esc(VIVO_CAT[c][0])}">${nC(g.o, c)}</td>`).join('')}
+    <td data-et="Regla más frecuente" class="small">${g.o.top ? `${esc(g.o.top[0])} <span class="muted">· ${fN(g.o.top[1])}</span>` : '<span class="muted">—</span>'}</td>`;
+  const nomCol = vista === 'equipo' ? 'Equipo' : 'Asesor';
+  const tabla = `<table class="t resp tdia rc-t"><thead><tr><th>${nomCol}</th><th class="num">Solicitudes</th><th class="num">Rechazadas<div class="th-sub"># · % de solicitudes</div></th>
+      ${RC_COLS.map((c) => `<th class="num">${esc(VIVO_CAT[c][0])}</th>`).join('')}<th class="rc-regla">Regla más frecuente</th></tr></thead><tbody>
+    ${L.filter((g) => g.o.n).map((g, i) => `<tr class="${g.sin ? 'salio' : ''}"><td data-et="${nomCol}">${vista === 'equipo' ? `<a href="#" data-ficha="${esc(g.eq)}">${esc(g.k)}</a>` : `<span class="muted">${i + 1}.</span> ${esc(g.k)}${g.eq ? ` <span class="muted small">· ${esc(nom(g.eq))}</span>` : ''}`}</td>${fila(g, false)}</tr>`).join('')}
+    <tr class="tot"><td data-et="${nomCol}">${esc(eq in ZONAS ? 'Total ' + eq : lbl(eq))}</td>${fila({ o: T, sol: solT }, true)}</tr></tbody></table>`;
+  const reglas = Object.entries(T.regla).sort((a, b) => b[1] - a[1]).slice(0, 12), maxR = reglas[0]?.[1] || 1;
+  const causas = Object.entries(T.causa).sort((a, b) => b[1] - a[1]).slice(0, 10), maxC = causas[0]?.[1] || 1;
+  const ctrl = subs.length ? `<div class="fila tipo-ctrl"><div class="seg" role="group" aria-label="Ver"><span>Ver</span>
+    ${[['equipo', 'Por equipo'], ['persona', 'Por persona']].map(([k, t]) => `<button type="button" data-rcvista="${k}" class="${vista === k ? 'on' : ''}" aria-pressed="${vista === k}">${t}</button>`).join('')}</div></div>` : '';
+  return `<div class="caja" id="hRech">${cab}
+    <div class="cat-tiles">
+      <div class="cat-t"><b>${fN(T.n)}</b><span>Rechazadas${tT != null ? ` · ${fP(tT, 0)} de ${fN(solT)} solicitudes` : ''}</span></div>
+      ${RC_CATS.map((c) => `<div class="cat-t ${VIVO_CAT[c][1] || 'gris'}"><b>${fN(T.cat[c] || 0)}</b><span>${esc(VIVO_CAT[c][0])}${T.n ? ` · ${fP((T.cat[c] || 0) / T.n, 0)}` : ''}</span></div>`).join('')}
+    </div>
+    <div class="dos">
+      <div><h4>Reglas del motor que más rechazan</h4>${reglas.length ? `<div class="barras-c rc-reglas">${reglas.map(([r, n]) => `<div class="bc"><span class="bc-n" title="${esc(r)}">${esc(r)}</span>
+        <span class="bc-b"><i class="bad" style="width:${((n / maxR) * 100).toFixed(1)}%"></i></span><b>${fN(n)}<span class="rc-pct">${fP(T.motor ? n / T.motor : null, 0)}</span></b></div>`).join('')}</div>
+        <p class="small muted">% de las ${fN(T.motor)} solicitudes rechazadas por el motor en las que aparece la regla. Una solicitud puede tener varias reglas.</p>` : '<p class="muted small">Sin detalle del motor.</p>'}</div>
+      <div><h4>Cuando rechaza una sola regla</h4>${causas.length ? `<div class="barras-c">${causas.map(([k, n]) => { const [c, t] = [k.slice(0, k.indexOf('|')), k.slice(k.indexOf('|') + 1)];
+        return `<div class="bc"><span class="bc-n" title="${esc(t)}">${esc(t)}</span><span class="bc-b"><i class="${VIVO_CAT[c]?.[1] || 'gris'}" style="width:${((n / maxC) * 100).toFixed(1)}%"></i></span><b>${fN(n)}</b></div>`; }).join('')}</div>
+        <ul class="small como-lee"><li>${etqCat('resc')} puede volver a aplicar cuando cambie el dato (edad, ingreso, estabilidad, disponible, mora, pagos).</li><li>${etqCat('manchas')} revisar en el cuadro de manchas.</li><li>${etqCat('no')} no cambia pronto.</li></ul>` : '<p class="muted small">Ninguna solicitud rechazada por una sola regla.</p>'}</div>
+    </div>
+    ${ctrl}<div class="tabla-wrap">${tabla}</div>
+    <p class="small muted">Solicitudes creadas en el mes y rechazadas, según la bitácora de Genesis; la causa sale de las reglas del motor (sin las informativas), igual que en el Seguimiento del día.
+      "${esc(VIVO_CAT.analista[0])}" incluye los rechazos del analista y del asesor. % de solicitudes en verde o rojo: menos o más rechazo que el total ${esc(eq in ZONAS ? 'de la zona' : eq === TOTAL ? 'del país' : 'del equipo')}.</p></div>`;
+}
+
 function cajaTipos(eq) {
   const cab = `<div class="fm-cab"><h3>🧾 Tipo de crédito — aporte por producto</h3><span class="muted small">El % es cuánto pesa cada producto en el total de cada etapa</span></div>`;
   if (!S.D.tipos) return `<div class="caja">${cab}<p class="muted">Falta activar el tipo de crédito: hay que correr <b>supabase/2026-12-15_tipos_credito.sql</b> en Supabase y volver a hacer la carga.</p></div>`;
@@ -1739,6 +1801,7 @@ function pintarHallazgos() {
   V.innerHTML = `${navEquipo(eq)}
     ${cajaTipos(eq)}
     ${cajaTiempos(eq)}
+    ${cajaRechazos(eq)}
     ${cajaGente(eq)}
     ${cajaHallazgos(eq)}
     ${cajaAcciones(eq).replace('<h3>Acciones</h3>', `<div class="fm-cab"><h3>Acciones y seguimiento</h3><span class="muted small">${puedeEditar(eq) ? '✎ Agregue todas las que necesiten' : ''}</span></div>`)}`;
@@ -1746,6 +1809,7 @@ function pintarHallazgos() {
   V.querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; pintar(); }));
   V.querySelectorAll('[data-tvista]').forEach((b) => (b.onclick = () => { S.tipoVista = b.dataset.tvista; pintar(); }));
   V.querySelectorAll('[data-tmvista]').forEach((b) => (b.onclick = () => { S.tmVista = b.dataset.tmvista; pintar(); }));
+  V.querySelectorAll('[data-rcvista]').forEach((b) => (b.onclick = () => { S.rcVista = b.dataset.rcvista; pintar(); }));
   V.querySelectorAll('[data-hmodo]').forEach((b) => (b.onclick = () => { S.hallModo = b.dataset.hmodo; pintar(); }));
   const to = $('tipoOrd'); if (to) to.onchange = (e) => { S.tipoOrden = e.target.value; pintar(); };
   const f = $('fHall');

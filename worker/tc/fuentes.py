@@ -21,7 +21,10 @@ def _texto(nombre: str, fecha_hoy: date | None) -> str:
 def leer(cfg: dict, fecha_hoy: date | None = None, cache: Path | None = None) -> dict[str, pd.DataFrame]:
     """fecha_hoy=None usa la fecha del servidor. cache: carpeta para guardar/reutilizar (solo pruebas)."""
     if cache and all((cache / f"{n}.pkl").exists() for n in CONSULTAS):
-        return {n: pd.read_pickle(cache / f"{n}.pkl") for n in CONSULTAS}  # sin tipos_fuera: no hace falta
+        datos = {n: pd.read_pickle(cache / f"{n}.pkl") for n in CONSULTAS}  # sin tipos_fuera: no hace falta
+        if (cache / "motor.pkl").exists():
+            datos["motor"] = pd.read_pickle(cache / "motor.pkl")
+        return datos
     datos = {}
     with conectar(cfg) as cn:
         for n in CONSULTAS:
@@ -36,11 +39,29 @@ def leer(cfg: dict, fecha_hoy: date | None = None, cache: Path | None = None) ->
                     df[c] = pd.to_numeric(df[c].map(lambda v: float(v) if v is not None else None))
             datos[n] = df
         datos["tipos_fuera"] = _tipos_fuera(cn, datos["colocacion"], datos["bitacora"])
+        try:  # reglas del motor de los rechazados del mes (pestaña Hallazgos); si falla, la carga sigue sin ellas
+            datos["motor"] = _motor(cn, datos["bitacora"])
+        except Exception as e:  # noqa: BLE001
+            datos["motor_error"] = str(e)
     if cache:
         cache.mkdir(parents=True, exist_ok=True)
         for n, df in datos.items():
             df.to_pickle(cache / f"{n}.pkl")
     return datos
+
+
+def _motor(cn, bitacora: pd.DataFrame) -> pd.DataFrame:
+    """Reglas que rechazaron en el motor, para las solicitudes del período en estado RECHAZADO POR MOTOR."""
+    est = bitacora.Estado.astype("string").str.upper().str.strip()
+    ids = sorted({int(x) for x in pd.to_numeric(bitacora.loc[est == "RECHAZADO POR MOTOR", "Num_Solicitud"], errors="coerce").dropna()})
+    if not ids:
+        return pd.DataFrame(columns=["Solicitud", "Fecha", "idRegla", "nombre", "valorAnalizar", "valorReferencia", "leyendaAnalisis"])
+    sql = (SQL / "seg_motor.sql").read_text(encoding="utf-8").replace("{IDS}", ",".join(map(str, ids)))
+    cur = cn.cursor()
+    cur.execute(sql)
+    while cur.description is None and cur.nextset():
+        pass
+    return pd.DataFrame.from_records([tuple(f) for f in cur.fetchall()], columns=[c[0] for c in cur.description])
 
 
 def _llave(tipo_doc, numero) -> str:

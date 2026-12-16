@@ -164,9 +164,11 @@ def preparar(datos: dict, fecha_carga: date, asignaciones: dict | None = None,
             f"{'NO ESTÁ EN BITÁCORA' if pd.isna(estado.get(r.Index)) else estado.get(r.Index)}"
             for r in raros.itertuples()))
 
+    if datos.get("motor_error"):
+        avisos.append(f"No se pudieron leer las reglas del motor (rechazos del mes sin detalle): {datos['motor_error']}")
     return dict(inicio=inicio, fin=fin, hasta=hasta, fecha_carga=fecha_carga, cal=cal, metas=me,
                 coloc=co, bitacora=bi, promotores=pr, meta_pais=meta_pais, avisos=avisos,
-                asignaciones=asignaciones)
+                asignaciones=asignaciones, motor=datos.get("motor"))
 
 
 # ---------------------------------------------------------------- jerarquía
@@ -342,6 +344,7 @@ def paquete(p: dict) -> dict:
         "medios": filas(medios, mes=iso(mes)),
         "tipos": filas(tipos, mes=iso(mes)),
         "tiempos": filas(tiempos(bi, cal, p["inicio"], p["fin"]), mes=iso(mes)),
+        "rechazos": filas(rechazos(bm, p.get("motor"), p["fecha_carga"]), mes=iso(mes)),
     }
 
 
@@ -397,6 +400,44 @@ def tiempos(bi: pd.DataFrame, cal: pd.DataFrame, inicio: date, fin: date) -> pd.
                  nit=b.nit_prom.fillna("").replace("", "(sin nit)"), promotor=_txt(b.Promotor).fillna("(sin promotor)"))
     t["promotor"] = t.groupby("nit").promotor.transform("first")  # un nombre por persona (es parte de la llave)
     t = t.groupby(["equipo", "nit", "promotor", "tipo", "d_aprob", "e_form"]).size().rename("n").reset_index()
+    return t[cols]
+
+
+def rechazos(bm: pd.DataFrame, motor: pd.DataFrame | None, hoy: date) -> pd.DataFrame:
+    """Rechazos de las solicitudes creadas en el mes por equipo y asesor (tabla tc_rechazos).
+    clase 'cat': categoría (la misma del seguimiento del día) · 'causa_<cat>': causa si rechazó una sola regla ·
+    'regla': cada regla real del motor que rechazó, una vez por solicitud. n solicitudes y monto solicitado."""
+    from . import seguimiento as sg
+
+    cols = ["equipo", "nit", "promotor", "clase", "valor", "n", "monto"]
+    r = bm[bm.macro == "RECHAZADO"].copy()
+    if r.empty or motor is None:  # sin las reglas del motor no se puede clasificar: mejor nada que todo "sin detalle"
+        return pd.DataFrame(columns=cols)
+    r["sol"] = pd.to_numeric(r.Num_Solicitud, errors="coerce")
+    r["nit"] = r.nit_prom.fillna("").replace("", "(sin nit)")
+    r["promotor"] = _txt(r.Promotor).fillna("(sin promotor)")
+    r["promotor"] = r.groupby("nit").promotor.transform("first")
+    r["monto"] = pd.to_numeric(r.Monto_Solicitado, errors="coerce").fillna(0)
+    del_motor = r.Estado.map(cat.norm_texto) == "RECHAZADO POR MOTOR"
+    cs = sg.causas(motor, hoy)
+    clasif = r.sol.map(lambda s: cs.get(int(s)) if pd.notna(s) else None)
+    r["cat"] = np.where(~del_motor, "analista", clasif.map(lambda c: c["cat"] if c else "sd"))
+    r["causa"] = clasif.map(lambda c: c["causa"] if c and c["cat"] in ("resc", "manchas", "no") else None)
+    k = ["equipo", "nit", "promotor"]
+    partes = [r.groupby(k + ["cat"]).agg(n=("sol", "size"), monto=("monto", "sum")).reset_index().rename(columns={"cat": "valor"}).assign(clase="cat"),
+              r.dropna(subset=["causa"]).groupby(k + ["cat", "causa"]).agg(n=("sol", "size"), monto=("monto", "sum")).reset_index()
+              .rename(columns={"causa": "valor"}).assign(clase=lambda x: "causa_" + x.cat).drop(columns="cat")]
+    if len(motor):
+        m = motor[motor.apply(sg.regla_real, axis=1)].copy()
+        m["regla"] = m.nombre.map(lambda n: " ".join(str(n or "").split()).capitalize())
+        m = m.drop_duplicates(["Solicitud", "regla"])
+        m["Solicitud"] = pd.to_numeric(m.Solicitud, errors="coerce")
+        m = m.merge(r[del_motor][["sol", *k, "monto"]], left_on="Solicitud", right_on="sol")
+        partes.append(m.groupby(k + ["regla"]).agg(n=("sol", "size"), monto=("monto", "sum")).reset_index()
+                      .rename(columns={"regla": "valor"}).assign(clase="regla"))
+    t = pd.concat(partes, ignore_index=True)
+    t["n"] = t.n.astype(int)
+    t["monto"] = t.monto.round(2)
     return t[cols]
 
 

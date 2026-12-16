@@ -299,6 +299,16 @@ En Hallazgos, para el equipo elegido: créditos formalizados en el mes según la
 - **De la aprobación a la formalización**: menos de 2 horas, el mismo día, el día hábil siguiente y 2 días hábiles o más.
 - Por equipo (en el total, el CDN y las zonas), por persona y por producto. El % aprobado en 0 a 1 día y el % formalizado el mismo día salen en verde o rojo contra el total del equipo elegido.
 
+### 7.10 Rechazos del mes
+
+En Hallazgos, para el equipo elegido: solicitudes creadas en el mes y rechazadas (tabla `tc_rechazos`, migración `supabase/2026-12-16_rechazos_mes.sql`). La carga diaria lee las reglas del motor de los rechazados del mes y los clasifica igual que el Seguimiento del día (7.7).
+
+- Cuántas se rechazan y qué % de las solicitudes son, por categoría: rescatable, cuadro de manchas, múltiples variables, no rescatable, sin detalle del motor y rechazado en análisis (analista o asesor).
+- **Reglas del motor que más rechazan:** cada solicitud cuenta una vez en cada regla que la rechazó (la mayoría se rechaza por varias reglas a la vez).
+- **Cuando rechaza una sola regla:** la causa, con el color de su categoría.
+- Por equipo (en el total, el CDN y las zonas) y por persona, con la regla más frecuente de cada uno. El % de rechazo sale en verde o rojo contra el total del equipo elegido.
+- No se muestra el monto: en los rechazados por el motor Genesis casi nunca registra el monto solicitado.
+
 ## 8. Requisitos no funcionales
 
 - **Funcionar bien en el celular:** la mayoría de líderes lo ve ahí. Las tablas se convierten en tarjetas y los encabezados quedan fijos al hacer scroll.
