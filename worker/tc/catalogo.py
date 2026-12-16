@@ -74,9 +74,16 @@ _EN_ANALISIS = {"EN ANALISIS", "ENVIADO", "PENDIENTES", "PREAPROBADO CONDICIONAD
 _TUD = {"ANULADO", "VENCIDO", "CREACION DE NUEVO ID", "RECHAZADO POR RECEPCION"}  # recepción: aprobado que no siguió (TUD)
 
 
+def norm_texto(estado) -> str:
+    """Mayúsculas, sin tildes y con espacios simples (conserva los espacios, a diferencia de norm)."""
+    if estado is None or (isinstance(estado, float) and estado != estado):
+        return ""
+    e = unicodedata.normalize("NFKD", str(estado)).encode("ascii", "ignore").decode().upper().strip()
+    return re.sub(r"\s+", " ", e.replace("CREACIN", "CREACION").replace("INSCRIPCIN", "INSCRIPCION"))
+
+
 def macroestado(estado) -> str:
-    e = unicodedata.normalize("NFKD", str(estado or "")).encode("ascii", "ignore").decode().upper().strip()
-    e = re.sub(r"\s+", " ", e.replace("CREACIN", "CREACION").replace("INSCRIPCIN", "INSCRIPCION"))
+    e = norm_texto(estado)
     if e.startswith("TUD") or e in _TUD:
         return "TUD"
     if e.startswith("RECHAZADO"):

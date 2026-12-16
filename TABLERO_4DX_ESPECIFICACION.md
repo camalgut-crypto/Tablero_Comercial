@@ -261,6 +261,17 @@ El compromiso de la semana es la suma del compromiso del día. "Real de lo compr
 
 Cómo cerró un día (por omisión, el último con datos): colocado contra la meta del día y contra el compromiso por equipo, asesores que colocaron (contra el HC), de dónde salía el compromiso, quién colocó y quién no (asesores con meta, sin salida) y acciones vencidas sin cerrar. Resumen copiable para WhatsApp.
 
+**En vivo (intradía).** El Excel y la página de referencia tenían una sola carga al día. Esta pestaña lee además la bitácora de Genesis y el motor cada 30 minutos (7:00 a 19:00, lunes a sábado; `worker/seguimiento.py`, tarea "Tablero Comercial - Seguimiento del día", tabla `tc_seguimiento`). Por omisión abre el día de hoy.
+
+- Grupos del día: formalizado hoy (fecha de formalización hoy), aprobado sin formalizar, aprobado por motor (le falta análisis), pre análisis, en análisis, TUD y rechazado.
+- Proyección de cierre = formalizado + aprobado sin formalizar × % que se formaliza el mismo día (monto, últimos 20 días hábiles). Máximo = formalizado + todo lo aprobado, incluido lo aprobado por motor. Se compara con la meta del día y con el compromiso.
+- Causa de rechazo, de las reglas del motor que rechazaron (sin las informativas):
+  - Una sola regla rescatable: edad menor a la mínima, ingreso bruto, estabilidad laboral (con mes estimado), monto disponible, días de mora actual y pagos desde el último desembolso o de renovación no hit.
+  - Una sola regla de referencia del sector financiero o comercial (RSF/RSC): se manda a revisar al cuadro de manchas (todavía sin fecha).
+  - Varias reglas: "rechazado por múltiples variables", con la lista de reglas.
+  - Resto: no rescatable. Los rechazos del analista o del asesor se ven aparte.
+- No guarda datos del cliente: solo número de solicitud, asesor, equipo, estado, tipo, monto y regla. La cifra oficial sigue siendo la del CIT en la carga diaria.
+
 ### 7.8 Resumen por canal de constancia
 
 En Números del equipo: por canal y zona, cuántas personas colocan casi todos los días, cada 2, cada 3 o más y sin colocar (semana o mes), con el % de gente que coloca casi todos los días.

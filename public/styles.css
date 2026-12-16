@@ -399,3 +399,10 @@ table.aud td { vertical-align: top; }
 .chg { display: inline-block; margin: 0 12px 3px 0; }
 .chg s { color: var(--bad); opacity: .8; } .chg ins { color: var(--ok); text-decoration: none; font-weight: 600; }
 details.caja.det > summary { cursor: pointer; }
+
+/* Seguimiento del día: avance en vivo */
+.caja.vivo { border-left: 4px solid var(--ok); }
+.punto-vivo { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); margin-right: 4px; vertical-align: middle; animation: latido 2s ease-in-out infinite; }
+@keyframes latido { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .punto-vivo { animation: none; } }
+h3.sub-sec { margin: 22px 0 10px; font-size: 15px; color: var(--gris); }

@@ -182,6 +182,11 @@ let recarga;
 function suscribir() {
   sb.channel('tc').on('postgres_changes', { event: '*', schema: 'public' }, (p) => {
     if (!p.table?.startsWith('tc_')) return;
+    if (p.table === 'tc_seguimiento') {  // corte en vivo: solo se vuelve a leer ese día
+      const f = p.new?.fecha || p.old?.fecha;
+      if (S.vivo && f) { delete S.vivo[f]; if (S.vista === 'seguimiento') cargarVivo(f); }
+      return;
+    }
     clearTimeout(recarga);
     const intentar = async () => {
       // si alguien está escribiendo en un formulario, se espera para no borrarle lo que lleva
@@ -1767,12 +1772,149 @@ function cajaAccionesSemana(s) {
 }
 
 // ------------------------------------------------------------------ seguimiento del día
+// ---- en vivo: corte intradía de la bitácora y el motor (tabla tc_seguimiento, cada 30 minutos)
+const VIVO_G = { form: 'Formalizado', apr: 'Aprobado sin formalizar', motor: 'Aprobado por motor (falta análisis)', pre: 'Pre análisis', ana: 'En análisis', tud: 'TUD', rech: 'Rechazado', otro: 'Otro estado' };
+const VIVO_CAT = { resc: ['Rescatable', 'ok'], manchas: ['Cuadro de manchas', 'warn'], mult: ['Múltiples variables', 'bad'], no: ['No rescatable', 'bad'], analista: ['Rechazado en análisis', 'info'], sd: ['Sin detalle del motor', ''] };
+const etqCat = (c) => `<span class="etq ${VIVO_CAT[c]?.[1] || ''}">${esc(VIVO_CAT[c]?.[0] || c || '')}</span>`;
+async function cargarVivo(f) {
+  S.vivo ||= {};
+  if (f in S.vivo) return;
+  S.vivo[f] = null;
+  try {
+    const r = await sb.from('tc_seguimiento').select('*').eq('fecha', f).maybeSingle();
+    S.vivo[f] = r.error ? { error: r.error.message } : r.data || false;
+  } catch (err) { S.vivo[f] = { error: errMsg(err) }; }
+  if (S.vista === 'seguimiento') pintar();
+}
+function sumaVivo(filas, eq) {
+  const ok_ = entraEn(eq), o = { form: 0, formN: 0, apr: 0, aprN: 0, motor: 0, motorN: 0, pre: 0, ana: 0, tud: 0, rech: 0, resc: 0, manchas: 0, n: 0 };
+  for (const r of filas) {
+    if (!ok_(r.eq, r.nit)) continue;
+    o.n++;
+    if (r.g === 'form') { o.form += +r.m; o.formN++; }
+    else if (r.g === 'apr') { o.apr += +r.m; o.aprN++; }
+    else if (r.g === 'motor') { o.motor += +r.m; o.motorN++; }
+    else if (r.g in o) o[r.g]++;
+    if (r.g === 'rech' && r.cat === 'resc') o.resc++;
+    if (r.g === 'rech' && r.cat === 'manchas') o.manchas++;
+  }
+  return o;
+}
+function cajaVivo(f, eqSel) {
+  const V = S.vivo?.[f];
+  if (V === undefined || V === null) return f === hoyManagua() ? '<div class="caja"><p class="muted small">Leyendo el avance en vivo…</p></div>' : '';
+  if (V === false) return f === hoyManagua() ? `<div class="aviso-dia">Todavía no hay corte en vivo de hoy. El proceso lo sube cada 30 minutos de 7:00 a 19:00 (lunes a sábado) desde la computadora con VPN.</div>` : '';
+  if (V.error) return `<div class="aviso-dia">No se pudo leer el avance en vivo: ${esc(V.error)}</div>`;
+  const M = S.M, filas = V.filas || [], H = V.meta?.hist || {}, pct = H.pct ?? 0;
+  const meta = (e) => M.U[e]?.dias[f]?.meta || 0;
+  const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
+  const proy = (o) => o.form + o.apr * pct, maxi = (o) => o.form + o.apr + o.motor;
+  const orden = [['Canales'], ...CANALES, ['Centros de negocio · Zona 1'], ...ZONAS['Zona 1'], 'Zona 1', ['Centros de negocio · Zona 2'], ...ZONAS['Zona 2'], 'Zona 2',
+    ['Corporativo y consolidados'], CORP, CDN, TOTAL];
+  const tabla = orden.map((it) => {
+    if (Array.isArray(it)) return `<tr class="zona"><td colspan="11">${esc(it[0])}</td></tr>`;
+    const o = sumaVivo(filas, it), md = meta(it), s = sumaDia(f, it), hoja = esHoja(it);
+    return `<tr class="${it === TOTAL ? 'tot' : hoja ? '' : 'sub'}"><td data-et="Grupo"><a href="#" data-seq="${esc(it)}">${esc(it in ZONAS ? 'Total ' + it : lbl(it))}</a></td>
+      <td class="num" data-et="Formalizado"><b>${fC(o.form)}</b></td>
+      <td class="num" data-et="Créditos">${fN(o.formN)}</td>
+      <td class="num" data-et="Meta del día">${md ? fC(md) : '—'}</td>
+      <td class="num c" data-et="Compromiso">${s.n ? fC(s.monto) : '<span class="muted">—</span>'}</td>
+      <td class="num" data-et="Proyección de cierre"><b>${fC(proy(o))}</b><div class="small muted">máx ${fC(maxi(o))}</div></td>
+      <td class="num" data-et="Proyección vs meta">${md ? sem(proy(o) / md, 1) : '—'}</td>
+      <td class="num" data-et="Aprobado sin formalizar">${o.aprN + o.motorN ? `${fC(o.apr + o.motor)} <span class="muted small">· ${o.aprN + o.motorN}</span>` : '—'}</td>
+      <td class="num" data-et="En análisis">${fN(o.pre + o.ana)}</td>
+      <td class="num" data-et="TUD">${fN(o.tud)}</td>
+      <td class="num" data-et="Rechazados">${fN(o.rech)}${o.resc ? ` <span class="etq ok" title="Rescatables">${o.resc} resc.</span>` : ''}</td></tr>`;
+  }).join('');
+  // equipo elegido
+  const ok_ = entraEn(eqSel), mias = filas.filter((r) => ok_(r.eq, r.nit)), T = sumaVivo(filas, eqSel), mT = meta(eqSel), sT = sumaDia(f, eqSel);
+  const varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel);
+  const rech = mias.filter((r) => r.g === 'rech'), porCat = {};
+  for (const r of rech) porCat[r.cat] = (porCat[r.cat] || 0) + 1;
+  const causas = {};
+  for (const r of rech) { const k = r.cat === 'mult' ? 'Múltiples variables' : r.causa; (causas[k] ||= { causa: k, cat: r.cat, n: 0 }).n++; }
+  const topC = Object.values(causas).sort((a, b) => b.n - a.n);
+  const resc = rech.filter((r) => ['resc', 'manchas'].includes(r.cat)).sort((a, b) => (a.cat === b.cat ? String(a.fr || '9').localeCompare(String(b.fr || '9')) : a.cat === 'resc' ? -1 : 1));
+  const mult = rech.filter((r) => r.cat === 'mult');
+  const aprob = mias.filter((r) => ['apr', 'motor'].includes(r.g)).sort((a, b) => b.m - a.m);
+  // por asesor
+  const A = {};
+  for (const r of mias) {
+    if (!r.prom || r.prom.startsWith('(')) continue;  // aún sin asesor asignado
+    const a = (A[r.nit || r.prom] ||= { nombre: r.prom, eq: r.eq, n: 0, form: 0, formN: 0, apr: 0, aprN: 0, ana: 0, tud: 0, rech: 0, resc: 0 });
+    a.n++;
+    if (r.g === 'form') { a.form += +r.m; a.formN++; } else if (r.g === 'apr' || r.g === 'motor') { a.apr += +r.m; a.aprN++; }
+    else if (r.g === 'pre' || r.g === 'ana') a.ana++; else if (r.g === 'tud') a.tud++;
+    else if (r.g === 'rech') { a.rech++; if (r.cat === 'resc' || r.cat === 'manchas') a.resc++; }
+  }
+  const ases = Object.values(A).sort((a, b) => b.form - a.form || b.apr - a.apr || b.n - a.n);
+  const colEq = (r) => (varios ? `<td data-et="Equipo">${esc(nom(r.eq))}</td>` : '');
+  const thEq = varios ? '<th>Equipo</th>' : '';
+  const cajaKpi = `<div class="kpis">
+      <div class="kpi"><div class="et">Formalizado hoy</div><div class="cifra">${fM(T.form)}</div><div class="small">${fN(T.formN)} créditos${mT ? ` · ${sem(T.form / mT, 1)} de la meta ${fC(mT)}` : ''}</div></div>
+      <div class="kpi"><div class="et">Proyección de cierre</div><div class="cifra">${fM(proy(T))}</div><div class="small">${mT ? `${sem(proy(T) / mT, 1)} de la meta · ` : ''}máximo ${fM(maxi(T))}${sT.n ? ` · comprometió ${fC(sT.monto)}` : ''}</div></div>
+      <div class="kpi"><div class="et">Aprobado sin formalizar</div><div class="cifra">${fM(T.apr + T.motor)}</div><div class="small">${fN(T.aprN)} aprobados${T.motorN ? ` + ${fN(T.motorN)} por motor (falta análisis)` : ''}</div></div>
+      <div class="kpi"><div class="et">En análisis</div><div class="cifra">${fN(T.pre + T.ana)}</div><div class="small">${fN(T.pre)} pre análisis · ${fN(T.ana)} en análisis</div></div>
+      <div class="kpi"><div class="et">TUD</div><div class="cifra">${fN(T.tud)}</div><div class="small">aprobados que no siguieron</div></div>
+      <div class="kpi"><div class="et">Rechazados</div><div class="cifra">${fN(T.rech)}</div><div class="small"><span class="pos">${fN(T.resc)} rescatables</span>${T.manchas ? ` · ${fN(T.manchas)} a cuadro de manchas` : ''}</div></div>
+    </div>`;
+  return `<div class="caja vivo" id="segVivo"><div class="fm-cab"><h3><span class="punto-vivo" aria-hidden="true"></span> En vivo — ${NDIA[dia(f)]} ${ddmm(f)} · ${esc(eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel))}</h3>
+      <div class="der"><span class="muted small">Actualizado ${esc(hora)}${V.meta?.ult_form ? ` · última formalización ${esc(V.meta.ult_form)}` : ''}</span>
+      <button type="button" class="btn lin mini" id="sVivoRec" data-html2canvas-ignore title="Volver a leer el último corte">↻</button>
+      <button type="button" class="btn mini" id="sVivoRes" data-html2canvas-ignore>Copiar avance para WhatsApp</button></div></div>
+    ${cajaKpi}
+    <p class="small muted">Según la bitácora de Genesis, cada 30 minutos de 7:00 a 19:00. Proyección = formalizado + aprobado sin formalizar × ${fP(pct, 0)} (lo que se formalizó el mismo día de lo aprobado en los últimos ${H.dias || 0} días hábiles${H.desde ? `, ${fFecha(H.desde)} a ${fFecha(H.hasta)}` : ''}). Máximo: si se formaliza todo lo aprobado, incluso lo aprobado por motor. La cifra oficial es la del CIT en la carga de mañana.</p>
+    <div class="tabla-wrap"><table class="t resp fm tdia"><thead><tr><th>Grupo</th><th class="num">Formalizado</th><th class="num">Créditos</th><th class="num">Meta del día</th><th class="num c">Compromiso</th>
+      <th class="num">Proyección de cierre</th><th class="num">Proy. vs meta</th><th class="num">Aprobado sin formalizar</th><th class="num">En análisis</th><th class="num">TUD</th><th class="num">Rechazados</th></tr></thead><tbody>${tabla}</tbody></table></div></div>
+  <div class="caja"><div class="fm-cab"><h3>Rechazos de hoy y cuáles se pueden rescatar</h3><span class="muted small">${esc(eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel))} · ${fN(rech.length)} rechazados</span></div>
+    <p class="small">${Object.keys(VIVO_CAT).filter((c) => porCat[c]).map((c) => `${etqCat(c)} ${fN(porCat[c])}`).join(' &nbsp; ') || '<span class="muted">Sin rechazos.</span>'}</p>
+    <div class="dos"><div><h4>Causas</h4>${topC.length ? `<div class="tabla-wrap"><table class="t resp"><thead><tr><th>Causa</th><th>Tipo</th><th class="num">Solicitudes</th></tr></thead><tbody>
+      ${topC.slice(0, 15).map((c) => `<tr><td data-et="Causa">${esc(c.causa)}</td><td data-et="Tipo">${etqCat(c.cat)}</td><td class="num" data-et="Solicitudes">${fN(c.n)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin rechazos.</p>'}</div>
+    <div><h4>Rescatables y cuadro de manchas (${resc.length})</h4>${resc.length ? `<div class="tabla-wrap"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Causa</th><th>¿Cuándo?</th></tr></thead><tbody>
+      ${resc.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${esc(r.prom && !r.prom.startsWith('(') ? r.prom : '')}</td>${colEq(r)}<td data-et="Causa">${etqCat(r.cat)} ${esc(r.causa)}</td><td data-et="¿Cuándo?" class="small">${esc(r.resc || '')}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted small">Ningún rechazo rescatable por ahora.</p>'}</div></div>
+    ${mult.length ? `<details class="caja det"><summary>Rechazados por múltiples variables (${mult.length})</summary><div class="tabla-wrap"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Reglas que rechazaron</th></tr></thead><tbody>
+      ${mult.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${esc(r.prom && !r.prom.startsWith('(') ? r.prom : '')}</td>${colEq(r)}<td data-et="Reglas" class="small">${esc((r.reglas || []).join(' · '))}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+    <p class="small muted">Causa según las reglas del motor que rechazaron (sin contar las informativas). Una sola regla: se muestra la causa. Rescatables: edad menor a la mínima, ingreso bruto, estabilidad laboral, monto disponible, días de mora actual y pagos desde el último desembolso. Referencias del sector financiero (RSF) y comercial (RSC): revisar en el cuadro de manchas cuándo puede volver a aplicar. Varias reglas: "múltiples variables".</p></div>
+  <div class="caja"><div class="fm-cab"><h3>Por asesor hoy</h3><span class="muted small">${esc(eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel))}</span></div>
+    ${ases.length ? `<div class="tabla-wrap"><table class="t resp tdia"><thead><tr><th>Asesor</th>${thEq}<th class="num">Solicitudes</th><th class="num">Formalizado</th><th class="num">Aprobado sin formalizar</th><th class="num">En análisis</th><th class="num">TUD</th><th class="num">Rechazados</th></tr></thead><tbody>
+      ${ases.map((a) => `<tr><td data-et="Asesor">${esc(a.nombre)}</td>${colEq(a)}<td class="num" data-et="Solicitudes">${fN(a.n)}</td>
+        <td class="num" data-et="Formalizado">${a.formN ? `<b>${fC(a.form)}</b> <span class="muted small">· ${a.formN}</span>` : '—'}</td>
+        <td class="num" data-et="Aprobado sin formalizar">${a.aprN ? `${fC(a.apr)} <span class="muted small">· ${a.aprN}</span>` : '—'}</td>
+        <td class="num" data-et="En análisis">${a.ana || '—'}</td><td class="num" data-et="TUD">${a.tud || '—'}</td>
+        <td class="num" data-et="Rechazados">${a.rech || '—'}${a.resc ? ` <span class="etq ok">${a.resc} resc.</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin solicitudes hoy.</p>'}
+    ${aprob.length ? `<details class="caja det"><summary>Aprobados sin formalizar para darles seguimiento (${aprob.length})</summary><div class="tabla-wrap"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Estado</th><th>Tipo</th><th class="num">Monto</th><th>Aprobado</th></tr></thead><tbody>
+      ${aprob.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${esc(r.prom && !r.prom.startsWith('(') ? r.prom : '')}</td>${colEq(r)}<td data-et="Estado" class="small">${esc(r.est)}</td><td data-et="Tipo" class="small">${esc(tipoNom(r.tipo))}</td>
+        <td class="num" data-et="Monto">${fC(r.m)}</td><td data-et="Aprobado" class="small">${r.ha ? 'hoy ' + esc(r.ha) : r.g === 'motor' ? 'por motor' : r.antes ? 'días anteriores' : ''}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+  </div>`;
+}
+function conectarVivo(f, eqSel) {
+  const rec = $('sVivoRec');
+  if (rec) rec.onclick = () => { delete S.vivo[f]; cargarVivo(f); };
+  const b = $('sVivoRes'), V = S.vivo?.[f];
+  if (!b || !V?.filas) return;
+  b.onclick = async () => {
+    const pct = V.meta?.hist?.pct ?? 0, meta = (e) => S.M.U[e]?.dias[f]?.meta || 0;
+    const lin = (e) => { const o = sumaVivo(V.filas, e), p = o.form + o.apr * pct, md = meta(e);
+      return `• ${nom(e)}: ${fC(o.form)} (${o.formN})${md ? ` · proy ${fC(p)} = ${fP(p / md, 0)} de la meta` : ''}${o.aprN + o.motorN ? ` · aprobado s/f ${fC(o.apr + o.motor)}` : ''}`; };
+    const o = sumaVivo(V.filas, eqSel), md = meta(eqSel), p = o.form + o.apr * pct;
+    const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
+    const det = eqSel === TOTAL ? `\n\nCanales\n${CANALES.map(lin).join('\n')}\n\n` + Object.keys(ZONAS).map((z) => `${z}\n${ZONAS[z].map(lin).join('\n')}`).join('\n\n') + `\n\n${lin(CORP)}` : '';
+    const txt = `⏱️ Avance del día · ${NDIA[dia(f)].toLowerCase()} ${ddmm(f)} · ${hora}\n${eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel)}: formalizado ${fC(o.form)} (${o.formN} créditos)${md ? ` · meta ${fC(md)}` : ''}\n`
+      + `Proyección de cierre: ${fC(p)}${md ? ` (${fP(p / md, 0)})` : ''} · máximo ${fC(o.form + o.apr + o.motor)}\nAprobado sin formalizar: ${fC(o.apr + o.motor)} (${o.aprN + o.motorN})\n`
+      + `En análisis: ${o.pre + o.ana} · TUD: ${o.tud} · Rechazados: ${o.rech} (${o.resc} rescatables)` + det;
+    try { await navigator.clipboard.writeText(txt); toast('Avance copiado: péguelo en WhatsApp'); } catch { toast('No se pudo copiar'); }
+  };
+}
+
 // Cómo terminó un día: colocado contra meta y contra lo comprometido, quién colocó y quién no, y acciones que vencían.
 function pintarSeguimiento() {
   const M = S.M, hab = M.cal.filter((c) => c.peso > 0).map((c) => c.fecha), conDato = hab.filter((f) => f <= M.hasta);
   if (!S.seg) { const mio = opcionesEquipo().find((e) => S.misEquipos.includes(e)); S.seg = { f: null, eq: !esGerencia() && mio ? mio : TOTAL }; }
-  if (!hab.includes(S.seg.f)) S.seg.f = conDato[conDato.length - 1] || hab[0];
+  if (!hab.includes(S.seg.f)) S.seg.f = hab.includes(hoyManagua()) ? hoyManagua() : conDato[conDato.length - 1] || hab[0];
   const f = S.seg.f, conReal = f <= M.hasta, F = S.seg;
+  if (S.vivo?.[f] === undefined) cargarVivo(f);
+  const hayVivo = !!S.vivo?.[f]?.filas;
   const real = (e) => (conReal ? M.U[e]?.dias[f]?.real || 0 : null), cred = (e) => (conReal ? M.U[e]?.dias[f]?.creditos || 0 : null);
   const meta = (e) => M.U[e]?.dias[f]?.meta || 0;
   const colocaron = (e) => { const ok_ = entraEn(e), n = new Set(); for (const r of S.D.ases) if (r.fecha === f && +r.real > 0 && ok_(r.equipo, r.nit)) n.add(r.nit); return n.size; };
@@ -1819,10 +1961,13 @@ function pintarSeguimiento() {
       <button type="button" class="btn lin mini" data-snav="-1" aria-label="Día anterior">◀</button>
       <input type="date" id="sFecha" value="${f}" min="${hab[0]}" max="${hab[hab.length - 1]}">
       <button type="button" class="btn lin mini" data-snav="1" aria-label="Día siguiente">▶</button>
+      ${hab.includes(hoyManagua()) ? '<button type="button" class="btn lin mini" data-shoy="1">Hoy</button>' : ''}
       <button type="button" class="btn lin mini" data-sult="1">Último día con datos</button>
       <span class="dia-tot"><b>${NDIA[dia(f)]} ${ddmm(f)}</b> · datos al ${fFecha(M.hasta)}</span>
       ${conReal ? '<button type="button" class="btn mini" id="sRes">Copiar resumen para WhatsApp</button>' : ''}</div>
-    ${conReal ? '' : `<div class="aviso-dia">Este día todavía no tiene datos de colocación (la carga llega hasta el ${fFecha(M.hasta)}). Se ve solo lo comprometido.</div>`}
+    ${cajaVivo(f, F.eq)}
+    ${conReal ? '' : `<div class="aviso-dia">La colocación oficial (CIT) de este día llega con la carga del día siguiente (hoy llega hasta el ${fFecha(M.hasta)}).${hayVivo ? ' Arriba está el avance en vivo según la bitácora; abajo, lo comprometido.' : ' Se ve solo lo comprometido.'}</div>`}
+    <h3 class="sub-sec">Cierre oficial del día (carga diaria del CIT)</h3>
     <div class="kpis">
       <div class="kpi"><div class="et">Colocado del día</div><div class="cifra">${rT != null ? fM(rT) : '—'}</div><div class="small">${mT ? `meta del día ${fC(mT)}${rT != null ? ' · ' + sem(rT / mT, 1) : ''}` : ''}</div></div>
       <div class="kpi"><div class="et">Créditos del día</div><div class="cifra">${rT != null ? fN(cred(T)) : '—'}</div><div class="small">${rT != null && cred(T) ? `ticket ${fC(rT / cred(T))}` : ''}</div></div>
@@ -1847,6 +1992,8 @@ function pintarSeguimiento() {
   const V = $('vSeguimiento'), ir = (x) => { S.seg.f = x; pintar(); };
   V.querySelectorAll('[data-snav]').forEach((b) => (b.onclick = () => { const i = hab.indexOf(f) + +b.dataset.snav; if (hab[i]) ir(hab[i]); }));
   V.querySelectorAll('[data-sult]').forEach((b) => (b.onclick = () => ir(conDato[conDato.length - 1] || hab[0])));
+  V.querySelectorAll('[data-shoy]').forEach((b) => (b.onclick = () => ir(hoyManagua())));
+  conectarVivo(f, F.eq);
   $('sFecha').onchange = (e) => { const v = e.target.value; ir(hab.includes(v) ? v : hab.filter((x) => x <= v).pop() || hab[0]); };
   $('sEq').onchange = (e) => { S.seg.eq = e.target.value; pintar(); };
   V.querySelectorAll('[data-seq]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); S.seg.eq = a.dataset.seq; pintar(); }));
