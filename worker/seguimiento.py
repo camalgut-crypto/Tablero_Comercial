@@ -45,7 +45,13 @@ def leer(cfg: dict, hoy: date) -> dict[str, pd.DataFrame]:
         ids = sorted({int(x) for x in pd.to_numeric(bit.loc[bit.Estado.astype(str).str.upper().str.startswith("RECHAZADO"),
                                                                 "Num_Solicitud"], errors="coerce").dropna()})
         motor = _df(cn, texto("seg_motor").replace("{IDS}", ",".join(map(str, ids)))) if ids else pd.DataFrame()
-        return {"bitacora": bit, "motor": motor, "promotores": _df(cn, texto("promotores")), "hist": _df(cn, texto("seg_historico"))}
+        try:  # aprobados sin formalizar de días anteriores: si falla, el seguimiento del día sigue igual
+            pend = _df(cn, texto("seg_pendientes"))
+        except Exception:
+            log.exception("No se pudieron leer los aprobados sin formalizar")
+            pend = None
+        return {"bitacora": bit, "motor": motor, "promotores": _df(cn, texto("promotores")), "hist": _df(cn, texto("seg_historico")),
+                "pend": pend}
 
 
 MINUTOS_RESPALDO = 25
@@ -69,7 +75,7 @@ def main(hoy: date, si_hace_falta: bool = False, registrar: bool = True) -> str:
     id_act = registro.abrir(sb, "Seguimiento del día") if registrar else None
     try:
         d = leer(cfg["servidor"], hoy)
-        paq = seguimiento.preparar(d["bitacora"], d["motor"], d["promotores"], d["hist"], hoy, datetime.now().astimezone())
+        paq = seguimiento.preparar(d["bitacora"], d["motor"], d["promotores"], d["hist"], hoy, datetime.now().astimezone(), d["pend"])
         Supabase(cfg["supabase"]).rpc("tc_seguimiento_cargar", {"p_fecha": paq["fecha"], "p": paq})
     except Exception as e:
         registro.cerrar(Supabase(cfg["supabase"]), id_act, "error", f"Seguimiento: {e}")

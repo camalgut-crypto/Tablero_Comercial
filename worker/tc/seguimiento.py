@@ -147,9 +147,39 @@ def pct_historico(hist: pd.DataFrame, hoy: date, dias: int = 20) -> dict:
             "pct_n": round(float(h.formalizadas_mismo_dia.sum()) / float(h.aprobadas.sum()), 4) if h.aprobadas.sum() else None}
 
 
+def _equipo(b: pd.DataFrame, pr: pd.DataFrame) -> pd.Series:
+    """Equipo de cada solicitud: el del asesor; si no, por tipo de promotor; si no, por sucursal de origen."""
+    eq = b.nit.map(pr.equipo).fillna(b.Tipo_Promotor.map(cat.equipo_por_tipo_promotor)).fillna(b.Suc_Origen.map(cat.equipo_de))
+    return eq.fillna(cat.SIN_ASIGNAR)
+
+
+def pendientes(pend: pd.DataFrame | None, pr: pd.DataFrame, hoy: date) -> list[dict]:
+    """Aprobados sin formalizar vigentes (sql/seg_pendientes.sql), con los días que llevan desde la aprobación."""
+    from .calculos import _nit
+
+    if pend is None or pend.empty:
+        return []
+    p = pend.copy()
+    p["f_apr"] = _fecha(p.Fecha_Aprobado)
+    p = p[p.f_apr.notna()]
+    p["nit"] = p.Cedula_Promotor.map(_nit)
+    p["equipo"] = _equipo(p, pr)
+    num = lambda c: pd.to_numeric(p[c], errors="coerce").replace(0, np.nan)  # noqa: E731
+    p["monto"] = num("Monto_Aprobado").fillna(num("Monto_Solicitado")).fillna(0).round(2)
+    out = []
+    for f in p.itertuples():
+        est = cat.norm_texto(f.Estado)
+        out.append({"s": int(f.Num_Solicitud), "eq": f.equipo, "nit": f.nit or "",
+                    "prom": " ".join(str(f.Promotor).split()) if pd.notna(f.Promotor) else "",
+                    "tipo": str(f.Tipo_Credito).strip() if pd.notna(f.Tipo_Credito) else "SIN TIPO",
+                    "est": est, "motor": est == "APROBADO POR MOTOR", "m": float(f.monto),
+                    "fa": f.f_apr.date().isoformat(), "d": max((hoy - f.f_apr.date()).days, 0)})
+    return sorted(out, key=lambda r: (-r["d"], -r["m"]))
+
+
 def preparar(bitacora: pd.DataFrame, motor: pd.DataFrame, promotores: pd.DataFrame, hist: pd.DataFrame,
-             hoy: date, ahora: datetime) -> dict:
-    from .calculos import _nit, _txt
+             hoy: date, ahora: datetime, pend: pd.DataFrame | None = None) -> dict:
+    from .calculos import _nit
 
     pr = promotores.copy()
     pr["nit"] = pr.nit_promotor.map(_nit)
@@ -160,8 +190,7 @@ def preparar(bitacora: pd.DataFrame, motor: pd.DataFrame, promotores: pd.DataFra
     b["f_cre"], b["f_apr"], b["f_form"] = _fecha(b.Fecha_creacion), _fecha(b.Fecha_Aprobado), _fecha(b.Fecha_Formalizado)
     b["macro"] = b.Estado.map(cat.macroestado)
     b["nit"] = b.Cedula_Promotor.map(_nit)
-    eq = b.nit.map(pr.equipo).fillna(b.Tipo_Promotor.map(cat.equipo_por_tipo_promotor)).fillna(b.Suc_Origen.map(cat.equipo_de))
-    b["equipo"] = eq.fillna(cat.SIN_ASIGNAR)
+    b["equipo"] = _equipo(b, pr)
     b["g"] = b.apply(lambda f: grupo(f, hoy), axis=1)
     num = lambda c: pd.to_numeric(b[c], errors="coerce").replace(0, np.nan)  # 0 = sin dato
     b["monto"] = np.where(b.g == "form", num("Monto_Colocado").fillna(num("Monto_Aprobado")),
@@ -188,5 +217,7 @@ def preparar(bitacora: pd.DataFrame, motor: pd.DataFrame, promotores: pd.DataFra
     sin_monto = int(((b.g == "form") & (b.monto <= 0)).sum())
     meta = {"actualizado": ahora.isoformat(timespec="seconds"), "ult_form": ult.strftime("%H:%M") if pd.notna(ult) else None,
             "form_sin_monto": sin_monto,
-            "hist": ph, "categorias": CATEGORIAS}
+            "hist": ph, "categorias": CATEGORIAS,
+            # None = no se pudo leer (el tablero lo dice); [] = no hay aprobados pendientes
+            "pend": pendientes(pend, pr, hoy) if pend is not None else None}
     return {"fecha": hoy.isoformat(), "meta": meta, "filas": filas}

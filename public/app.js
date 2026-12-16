@@ -1902,6 +1902,72 @@ function sumaVivo(filas, eq) {
   }
   return o;
 }
+// ---- aprobados sin formalizar vigentes, por antigüedad (meta.pend del corte en vivo; sql/seg_pendientes.sql)
+const PEND_T = [['t0', '0 a 2 días', 2, 'ok'], ['t1', '3 a 7 días', 7, 'info'], ['t2', '8 a 15 días', 15, 'warn'], ['t3', '16 días o más', Infinity, 'bad']];
+const tramoDe = (d) => PEND_T.find((t) => d <= t[2])[0];
+function sumaPend(lista) {
+  const o = { m: 0, n: 0 };
+  for (const t of PEND_T) o[t[0]] = { m: 0, n: 0 };
+  for (const r of lista) { const t = o[tramoDe(r.d)]; t.m += +r.m; t.n++; o.m += +r.m; o.n++; }
+  return o;
+}
+function cajaPend(V, eqSel) {
+  const P = V.meta?.pend;
+  if (P === undefined) return '';  // corte anterior a esta vista
+  const nomSel = eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel), ok_ = entraEn(eqSel);
+  const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
+  const cab = `<div class="fm-cab"><h3>Aprobados sin formalizar · ${esc(nomSel)}</h3>
+    <div class="der"><span class="small muted">al corte de las ${esc(hora)}</span>
+    ${P ? `<button type="button" class="btn lin mini" id="sPendRes" data-html2canvas-ignore>Copiar para WhatsApp</button>
+    <button type="button" class="btn lin mini" data-foto="segPend" data-html2canvas-ignore title="Descargar como imagen">📷 Foto</button>` : ''}</div></div>`;
+  if (P === null) return `<div class="caja" id="segPend">${cab}<p class="muted small">No se pudieron leer los aprobados sin formalizar en este corte. Se vuelve a intentar en el próximo (cada 30 minutos).</p></div>`;
+  const mias = P.filter((r) => ok_(r.eq, r.nit)), T = sumaPend(mias), varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel);
+  const celda = (x) => (x.n ? `${x.m ? fC(x.m) : '<span class="muted" title="sin monto en Genesis">s/m</span>'} <span class="muted small">· ${x.n}</span>` : '<span class="muted">—</span>');
+  const dias = (d) => `${d} día${d === 1 ? '' : 's'}`;
+  const thT = PEND_T.map((t) => `<th class="num">${t[1]}</th>`).join('');
+  const filasT = (o) => PEND_T.map((t) => `<td class="num" data-et="${t[1]}">${celda(o[t[0]])}</td>`).join('');
+  // por equipo (solo en zonas y totales) y por asesor
+  const agrupa = (k) => { const G = {}; for (const r of mias) (G[k(r)] ||= []).push(r); return G; };
+  const porEq = Object.entries(agrupa((r) => r.eq)).map(([eq, l]) => ({ eq, ...sumaPend(l), max: Math.max(...l.map((r) => r.d)) })).sort((a, b) => b.m - a.m);
+  const porAs = Object.values(agrupa((r) => r.nit || r.prom || '(sin asesor)')).map((l) => ({ nombre: l[0].prom || '(sin asesor)', eq: l[0].eq, ...sumaPend(l), max: Math.max(...l.map((r) => r.d)) }))
+    .sort((a, b) => b.m - a.m);
+  const pt = S.seg.pt || 'todos', lista = mias.filter((r) => pt === 'todos' || tramoDe(r.d) === pt);
+  const tablaEq = varios && porEq.length > 1 ? `<h4 class="vivo-sub">Por equipo</h4><div class="tabla-wrap"><table class="t resp tdia"><thead><tr><th>Equipo</th>${thT}<th class="num">Total</th><th class="num">Más antiguo</th></tr></thead><tbody>
+    ${porEq.map((e) => `<tr><td data-et="Equipo"><a href="#" data-seq="${esc(e.eq)}">${esc(nom(e.eq))}</a></td>${filasT(e)}<td class="num" data-et="Total"><b>${fC(e.m)}</b> <span class="muted small">· ${e.n}</span></td><td class="num" data-et="Más antiguo">${dias(e.max)}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const tablaAs = porAs.length ? `<h4 class="vivo-sub">Por asesor</h4><div class="tabla-wrap corta"><table class="t resp tdia"><thead><tr><th>Asesor</th>${varios ? '<th>Equipo</th>' : ''}${thT}<th class="num">Total</th><th class="num">Más antiguo</th></tr></thead><tbody>
+    ${porAs.map((a) => `<tr><td data-et="Asesor">${esc(a.nombre)}</td>${varios ? `<td data-et="Equipo">${esc(nom(a.eq))}</td>` : ''}${filasT(a)}<td class="num" data-et="Total"><b>${fC(a.m)}</b> <span class="muted small">· ${a.n}</span></td><td class="num" data-et="Más antiguo">${dias(a.max)}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const detalle = mias.length ? `<details class="caja det" ${S.seg.ptAbierto ? 'open' : ''} id="sPendDet"><summary>Solicitudes para darles seguimiento (${mias.length})</summary>
+    <div class="fm-cab vivo-sub"><span class="muted small">De la más antigua a la más reciente</span>
+      <div class="seg" role="group" aria-label="Filtrar por antigüedad">${[['todos', 'Todas'], ...PEND_T.map((t) => [t[0], t[1]])].map(([k, t]) => `<button type="button" class="${pt === k ? 'on' : ''}" aria-pressed="${pt === k}" data-pt="${k}">${t}</button>`).join('')}</div></div>
+    <div class="tabla-wrap corta"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${varios ? '<th>Equipo</th>' : ''}<th>Tipo de crédito</th><th>Estado</th><th class="num">Monto</th><th>Aprobado</th><th class="num">Días</th></tr></thead><tbody>
+    ${lista.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${r.prom ? esc(r.prom) : '<span class="muted">—</span>'}</td>${varios ? `<td data-et="Equipo">${esc(nom(r.eq))}</td>` : ''}
+      <td data-et="Tipo" class="small">${esc(tipoNom(r.tipo))}</td><td data-et="Estado" class="small">${esc(r.motor ? 'Aprobado solo por motor' : r.est)}</td>
+      <td class="num" data-et="Monto">${+r.m ? fC(r.m) : '<span class="muted">—</span>'}</td><td data-et="Aprobado" class="small">${fFecha(r.fa)}</td>
+      <td class="num" data-et="Días"><span class="etq ${PEND_T.find((t) => t[0] === tramoDe(r.d))[3]}">${r.d}</span></td></tr>`).join('')}</tbody></table></div></details>` : '';
+  return `<div class="caja" id="segPend">${cab}
+    <p class="small muted">Solicitudes aprobadas en Genesis que todavía no se formalizan, de hoy y de días anteriores. Si no se formalizan, pasan solas a VENCIDO cerca de los 30 días. Días = días de calendario desde la aprobación.</p>
+    ${mias.length ? `<div class="cat-tiles"><div class="cat-t"><b>${fM(T.m)}</b><span>Total por formalizar · ${fN(T.n)}</span></div>${PEND_T.map((t) => `<div class="cat-t ${t[3]}"><b>${fM(T[t[0]].m)}</b><span>${t[1]} · ${fN(T[t[0]].n)}</span></div>`).join('')}</div>
+    ${tablaEq}${tablaAs}${detalle}` : '<p class="small pos">No hay aprobados pendientes de formalizar.</p>'}</div>`;
+}
+function conectarPend(V, eqSel) {
+  const W = $('vSeguimiento');
+  W.querySelectorAll('[data-pt]').forEach((b) => (b.onclick = () => { S.seg.pt = b.dataset.pt; S.seg.ptAbierto = true; pintar(); }));
+  const det = $('sPendDet');
+  if (det) det.ontoggle = () => { S.seg.ptAbierto = det.open; };
+  const b = $('sPendRes'), P = V?.meta?.pend;
+  if (!b || !P) return;
+  b.onclick = async () => {
+    const ok_ = entraEn(eqSel), mias = P.filter((r) => ok_(r.eq, r.nit)), T = sumaPend(mias), varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel);
+    const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
+    const G = {};
+    for (const r of mias) (G[r.nit || r.prom || '(sin asesor)'] ||= []).push(r);
+    const ases = Object.values(G).map((l) => ({ nombre: l[0].prom || '(sin asesor)', eq: l[0].eq, ...sumaPend(l), max: Math.max(...l.map((r) => r.d)) })).sort((a, b) => b.m - a.m);
+    const txt = `📌 Aprobados sin formalizar · ${eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel)} · ${ddmm(S.seg.f)} ${hora}\n`
+      + `Total: ${fC(T.m)} (${T.n})\n` + PEND_T.map((t) => `${t[1]}: ${fC(T[t[0]].m)} (${T[t[0]].n})`).join('\n')
+      + (ases.length ? `\n\nPor asesor\n${ases.map((a) => `• ${a.nombre}${varios ? ` (${nom(a.eq)})` : ''}: ${fC(a.m)} (${a.n}) · el más antiguo ${a.max} día${a.max === 1 ? '' : 's'}`).join('\n')}` : '');
+    try { await navigator.clipboard.writeText(txt); toast('Aprobados copiados: péguelo en WhatsApp'); } catch { toast('No se pudo copiar'); }
+  };
+}
 function cajaVivo(f, eqSel) {
   const V = S.vivo?.[f];
   if (V === undefined || V === null) return f === hoyManagua() ? '<div class="caja"><p class="muted small">Leyendo el avance en vivo…</p></div>' : '';
@@ -1997,6 +2063,7 @@ function cajaVivo(f, eqSel) {
     <div class="tabla-wrap"><table class="t resp fm tdia tvivo"><thead><tr><th>Grupo</th><th class="num">Formalizado · #</th><th class="num">Meta del día</th>${conComp ? '<th class="num c">Compromiso</th>' : ''}
       <th>Avance vs meta</th><th class="num">Proyección</th><th class="num">Proy. vs meta</th><th class="num">Aprobado s/f · #</th><th class="num">Análisis · TUD</th><th class="num">Rechazos</th></tr></thead><tbody>${tabla}</tbody></table></div>
   </div>
+  ${cajaPend(V, eqSel)}
   <div class="caja" id="segRech"><div class="fm-cab"><h3>Rechazos de hoy · ${esc(nomSel)}</h3><span class="muted small">${fN(rech.length)} rechazados</span></div>
     <div class="cat-tiles">${Object.keys(VIVO_CAT).map((c) => `<div class="cat-t ${VIVO_CAT[c][1] || 'gris'}"><b>${fN(porCat[c] || 0)}</b><span>${esc(VIVO_CAT[c][0])}</span></div>`).join('')}</div>
     <div class="dos"><div><h4>Causas más frecuentes</h4>${topC.length ? `<div class="barras-c">${topC.map((c) => `<div class="bc"><span class="bc-n" title="${esc(c.causa)}">${esc(c.causa)}</span>
@@ -2022,7 +2089,7 @@ function cajaVivo(f, eqSel) {
         <td class="num" data-et="Aprobado sin formalizar">${a.aprN ? `${fC(a.apr)} <span class="muted small">· ${a.aprN}</span>` : '<span class="muted">—</span>'}</td>
         <td class="num" data-et="En análisis">${a.ana || '<span class="muted">—</span>'}</td><td class="num" data-et="TUD">${a.tud || '<span class="muted">—</span>'}</td>
         <td class="num" data-et="Rechazos">${a.rech || '<span class="muted">—</span>'}${a.resc ? ` <span class="etq ok" title="Rescatables">${a.resc}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin solicitudes asignadas hoy.</p>'}
-    ${aprob.length ? `<details class="caja det"><summary>Aprobados sin formalizar para darles seguimiento (${aprob.length})</summary><div class="tabla-wrap corta"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Estado</th><th>Tipo de crédito</th><th class="num">Monto</th><th>Aprobado</th></tr></thead><tbody>
+    ${aprob.length && V.meta?.pend === undefined ? `<details class="caja det"><summary>Aprobados sin formalizar para darles seguimiento (${aprob.length})</summary><div class="tabla-wrap corta"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Estado</th><th>Tipo de crédito</th><th class="num">Monto</th><th>Aprobado</th></tr></thead><tbody>
       ${aprob.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${asesor(r)}</td>${colEq(r)}<td data-et="Estado" class="small">${esc(r.est)}</td><td data-et="Tipo" class="small">${esc(tipoNom(r.tipo))}</td>
         <td class="num" data-et="Monto">${r.m ? fC(r.m) : '<span class="muted">—</span>'}</td><td data-et="Aprobado" class="small">${r.ha ? 'hoy ' + esc(r.ha) : r.g === 'motor' ? 'solo por motor' : r.antes ? 'días anteriores' : ''}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
   </div>`;
@@ -2032,6 +2099,7 @@ function conectarVivo(f, eqSel) {
   if (rec) rec.onclick = () => { delete S.vivo[f]; cargarVivo(f); };
   $('vSeguimiento').querySelectorAll('[data-rf]').forEach((b) => (b.onclick = () => { S.seg.rf = b.dataset.rf; pintar(); }));
   const b = $('sVivoRes'), V = S.vivo?.[f];
+  if (V?.filas) conectarPend(V, eqSel);
   if (!b || !V?.filas) return;
   b.onclick = async () => {
     const pct = V.meta?.hist?.pct ?? 0, meta = (e) => S.M.U[e]?.dias[f]?.meta || 0;
