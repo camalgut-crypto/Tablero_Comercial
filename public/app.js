@@ -127,8 +127,8 @@ function aplicarTema(t) { document.documentElement.dataset.tema = t; localStorag
 $('btnTema').onclick = () => aplicarTema(document.documentElement.dataset.tema === 'oscuro' ? 'claro' : 'oscuro');
 
 // ------------------------------------------------------------------ pestañas
-const TABS = [['agenda', 'Agenda Comercial'], ['marcador', 'Marcador'], ['ficha', 'Fichas por equipo'], ['hallazgos', 'Hallazgos'], ['compdia', 'Compromiso del día'],
-  ['seguimiento', 'Seguimiento del día'], ['numeros', 'Números del equipo'], ['cumplimiento', 'Cumplimiento de compromiso']];
+const TABS = [['agenda', 'Agenda'], ['marcador', 'Marcador'], ['ficha', 'Fichas'], ['hallazgos', 'Hallazgos'], ['compdia', 'Compromiso'],
+  ['seguimiento', 'Seguimiento'], ['numeros', 'Equipo'], ['cumplimiento', 'Cumplimiento']];
 function armarTabs() {
   const tabs = [...TABS];
   if (esGerencia()) tabs.push(['auditoria', 'Auditoría']);
@@ -635,7 +635,7 @@ const PASOS = [
   { n: 4, color: 'cielo', quien: 'Cada líder', titulo: 'Compromiso y acciones', vista: 'compdia',
     txt: 'Monto y # de créditos que se compromete a colocar. Se revisan las acciones abiertas (las que no se cerraron pasan solas a la semana siguiente) y se agregan las nuevas con responsable, fecha e indicador.' },
   { n: 5, color: 'lima', quien: 'Gerencia', titulo: 'Cierre y validación', vista: 'numeros',
-    txt: 'Cierre con los números del equipo: avance del mes contra la meta y contra el mes anterior, qué días y semanas rindieron más, y el foco para la semana que viene. Se puede ver por país, canal o ejecutivo. La validación de cada ficha (✓) se hace en la Ficha por equipo.' },
+    txt: 'Cierre con los números del equipo: avance del mes contra la meta y contra el mes anterior, qué días y semanas rindieron más, y el foco para la semana que viene. Se puede ver por país, canal o ejecutivo. La validación de cada ficha (✓) se hace en la pestaña Fichas.' },
 ];
 
 function pintarAgenda() {
@@ -858,7 +858,7 @@ function cajaMciSemana(eq) {
       <th class="num">Falta sem.</th><th class="num">Meta mes</th><th class="num">Acum. mes</th><th class="num">% alcance mes</th>
       <th class="num">Proyec. cierre</th><th class="num">Falta mes</th></tr></thead><tbody>${filas}</tbody></table></div>
     <p class="small muted">Compromiso = suma del compromiso del día de la S${ss}${cd ? `: ${cd.n} de ${cd.de} cargados (${cd.eqs > 1 ? `${cd.eqs} equipos × ` : ''}${cd.dias} días hábiles)` : ': todavía no se ha cargado ninguno'}.
-      Sale de lo que cada equipo carga en la pestaña <a href="#" data-vista="compdia">Compromiso del día</a>. El % y lo que falta del compromiso cuentan solo lo colocado por los equipos en los días que se comprometieron.${cs?.monto != null ? ` Compromiso semanal declarado: ${fC(cs.monto)}${cd ? ` (${cd.monto >= cs.monto ? 'los días suman ' + fC(cd.monto - cs.monto) + ' más' : 'faltan ' + fC(cs.monto - cd.monto) + ' en los días'})` : ''}.` : ''}
+      Sale de lo que cada equipo carga en la pestaña <a href="#" data-vista="compdia">Compromiso</a>. El % y lo que falta del compromiso cuentan solo lo colocado por los equipos en los días que se comprometieron.${cs?.monto != null ? ` Compromiso semanal declarado: ${fC(cs.monto)}${cd ? ` (${cd.monto >= cs.monto ? 'los días suman ' + fC(cd.monto - cs.monto) + ' más' : 'faltan ' + fC(cs.monto - cd.monto) + ' en los días'})` : ''}.` : ''}
       Los % de la semana se pintan contra lo esperado al corte de la semana; el % de alcance, contra lo esperado del mes.</p>
     ${sa ? `<div class="fm-ant"><b>Semana anterior (S${sa} · ${rango(wa.sm)})</b>
       ${ca ? `<span>Compromiso ${fC(ca.monto)} · real ${fC(ca.real)}</span> ${sem(ca.monto ? ca.real / ca.monto : null, 1)} <span>${ca.real >= ca.monto ? '✔ cumplió' : '✘ no cumplió'}</span>
@@ -1114,7 +1114,7 @@ function textoResumenDia(f) {
 function textoRecordatorioDia(f) {
   const faltan = [...CANALES, ...CDNS, CORP].filter((h) => cdDe(f, h)?.monto == null).map(nom);
   const lista = faltan.length > 1 ? faltan.slice(0, -1).join(', ') + ' y ' + faltan[faltan.length - 1] : faltan[0];
-  return `Buenos días equipo ☀️ Falta el compromiso de formalización del ${ddmm(f)} de: ${lista}.\nCárguenlo en ${location.origin + location.pathname} → Compromiso del día. ¡Gracias!`;
+  return `Buenos días equipo ☀️ Falta el compromiso de formalización del ${ddmm(f)} de: ${lista}.\nCárguenlo en ${location.origin + location.pathname} → pestaña Compromiso. ¡Gracias!`;
 }
 
 const cdTimers = {};
@@ -1701,7 +1701,7 @@ function tablaCumpSemana(eqs, s) {
     <th class="num">Real de lo comprometido</th><th class="num c">% del compromiso</th><th>¿Cumplió?</th><th class="num">Real de la semana</th><th class="num">% de la meta</th>
     <th class="num">Créditos real / meta</th><th class="num">% meta créditos</th><th class="num">Créditos comprometidos · %</th></tr></thead><tbody>${filas}</tbody></table></div>`;
 }
-const notaCump = `<p class="small muted">Compromiso = suma de lo que cada equipo comprometió en la pestaña Compromiso del día. % del compromiso = lo colocado por los equipos en los días que se comprometieron ÷ lo comprometido para esos días.
+const notaCump = `<p class="small muted">Compromiso = suma de lo que cada equipo comprometió en la pestaña Compromiso. % del compromiso = lo colocado por los equipos en los días que se comprometieron ÷ lo comprometido para esos días.
   % de la meta = todo lo colocado en la semana ÷ meta de la semana. ✓ junto al nombre: compromiso semanal validado por Gerencia.</p>`;
 
 // Marcador: semana anterior en una tabla (como el tablero 4DX de referencia)
@@ -1712,7 +1712,7 @@ function detSemAnt(ss) {
   return `<details class="caja det" id="detSemAnt" ${S.semAntAbierta ? 'open' : ''}><summary><b>Semana anterior S${s} · ${rango(M.semanas[s])}:</b>
       ${r.con ? `${r.cumplen} de ${r.de} equipos cumplieron su compromiso` : 'ningún equipo cargó compromiso del día'} · ${fP(r.pctMeta)} de la meta del país</summary>
     ${tablaCumpSemana([TOTAL, ...TARJETAS], s)}${notaCump}
-    <p class="small"><a href="#" data-vista="cumplimiento">Ver el detalle por CDN en Cumplimiento de compromiso →</a></p></details>`;
+    <p class="small"><a href="#" data-vista="cumplimiento">Ver el detalle por CDN en la pestaña Cumplimiento →</a></p></details>`;
 }
 
 function pintarCumplimiento() {
