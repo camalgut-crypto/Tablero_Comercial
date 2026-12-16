@@ -625,7 +625,7 @@ const PASOS = [
   { n: 4, color: 'cielo', quien: 'Cada líder', titulo: 'Compromiso y acciones', vista: 'compdia',
     txt: 'Monto y # de créditos que se compromete a colocar. Se revisan las acciones abiertas (las que no se cerraron pasan solas a la semana siguiente) y se agregan las nuevas con responsable, fecha e indicador.' },
   { n: 5, color: 'lima', quien: 'Gerencia', titulo: 'Cierre y validación', vista: 'numeros',
-    txt: 'Resumen de compromisos y foco de la semana. La Gerencia valida cada ficha (✓) y, al terminar la semana, la cierra para que quede como registro.' },
+    txt: 'Cierre con los números del equipo: avance del mes contra la meta y contra el mes anterior, qué días y semanas rindieron más, y el foco para la semana que viene. Se puede ver por país, canal o ejecutivo. La validación de cada ficha (✓) se hace en la Ficha por equipo.' },
 ];
 
 function pintarAgenda() {
