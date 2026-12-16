@@ -480,3 +480,14 @@ ul.como-lee { margin: 0; padding-left: 0; list-style: none; display: flex; flex-
 .prest-tip { flex-direction: row; } .prest-tip img { order: 0; } .prest-tip span { order: 1; }
 @media (max-width: 700px) { .prest-tip { margin-left: 0; max-width: none; } .prest-tip img { height: 44px; } }
 .aviso.error { background: var(--bad-bg); border-left-color: var(--bad); }
+
+/* Tiempos del proceso (Hallazgos) */
+.tm-bar i.ok, .emb-ley i.tm.ok { background: var(--ok); }
+.tm-bar i.info, .emb-ley i.tm.info { background: var(--cielo); }
+.tm-bar i.warn, .emb-ley i.tm.warn { background: var(--warn); }
+.tm-bar i.bad, .emb-ley i.tm.bad { background: var(--bad); }
+.tm-dos h4 { margin: 0 0 6px; font-size: 14px; }
+.tm-cifra { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.tm-cifra b { font-size: 26px; font-weight: 800; }
+.tm-cifra > span { font-size: 12.5px; color: var(--gris); }
+.tm-dos { margin-bottom: 12px; }

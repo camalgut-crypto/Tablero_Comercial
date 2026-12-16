@@ -341,6 +341,7 @@ def paquete(p: dict) -> dict:
         "embudo": filas(emb, mes=iso(mes)),
         "medios": filas(medios, mes=iso(mes)),
         "tipos": filas(tipos, mes=iso(mes)),
+        "tiempos": filas(tiempos(bi, cal, p["inicio"], p["fin"]), mes=iso(mes)),
     }
 
 
@@ -364,6 +365,39 @@ def tipos_credito(bm: pd.DataFrame, co: pd.DataFrame, llaves: set) -> pd.DataFra
     t = t[(t[cols].sum(axis=1) > 0) | (t.monto != 0)]
     # mismo orden de columnas que la tabla tc_tipos (tc_cargar usa jsonb_populate_recordset)
     return t[["equipo", "nit", "promotor", "tipo", *cols, "monto"]]
+
+
+D_APROB_MAX = 10  # 10 = "10 días hábiles o más"
+
+
+def _fecha_ok(s: pd.Series) -> pd.Series:
+    s = pd.to_datetime(s, errors="coerce")
+    return s.where(s.dt.year >= 2000)  # Genesis usa 1900-01-01 como vacío
+
+
+def tiempos(bi: pd.DataFrame, cal: pd.DataFrame, inicio: date, fin: date) -> pd.DataFrame:
+    """Créditos formalizados en el mes contados por equipo, persona, tipo y tiempo del proceso (tabla tc_tiempos).
+    d_aprob: días hábiles (lunes a sábado, sin feriados del mes) de la solicitud a la aprobación. La solicitud
+    no trae hora en Genesis, por eso esta etapa va en días. e_form: aprobación -> formalización
+    (0 menos de 2 horas, 1 mismo día, 2 día hábil siguiente, 3 dos o más días hábiles)."""
+    cols = ["equipo", "nit", "promotor", "tipo", "d_aprob", "e_form", "n"]
+    b = bi.assign(c=_fecha_ok(bi.Fecha_creacion), a=_fecha_ok(bi.Fecha_Aprobado), f=_fecha_ok(bi.Fecha_Formalizado))
+    b = b[b.f.notna() & b.a.notna() & b.c.notna()]
+    b = b[(b.f.dt.date >= inicio) & (b.f.dt.date <= fin) & (b.a.dt.normalize() >= b.c.dt.normalize()) & (b.f >= b.a)]
+    if b.empty:
+        return pd.DataFrame(columns=cols)
+    feriados = [np.datetime64(d) for d, p in zip(cal.fecha, cal.peso) if p == 0 and d.weekday() < 6]
+    dias = lambda x, y: np.busday_count(x.dt.date.values.astype("datetime64[D]"), y.dt.date.values.astype("datetime64[D]"),  # noqa: E731
+                                        weekmask="1111110", holidays=feriados)
+    d1 = np.minimum(dias(b.c, b.a), D_APROB_MAX)
+    d2 = dias(b.a, b.f)
+    horas = (b.f - b.a).dt.total_seconds().values / 3600
+    e = np.where(b.f.dt.date.values == b.a.dt.date.values, np.where(horas < 2, 0, 1), np.where(d2 <= 1, 2, 3))
+    t = b.assign(d_aprob=d1.astype(int), e_form=e.astype(int),
+                 nit=b.nit_prom.fillna("").replace("", "(sin nit)"), promotor=_txt(b.Promotor).fillna("(sin promotor)"))
+    t["promotor"] = t.groupby("nit").promotor.transform("first")  # un nombre por persona (es parte de la llave)
+    t = t.groupby(["equipo", "nit", "promotor", "tipo", "d_aprob", "e_form"]).size().rename("n").reset_index()
+    return t[cols]
 
 
 def json_ok(df: pd.DataFrame) -> list[dict]:

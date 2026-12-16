@@ -226,8 +226,8 @@ async function cargar() {
       todo('tc_acciones'), todo('tc_salidas'), todo('tc_compromisos_dia', entre),
       todo('tc_config', (q) => q.in('clave', ['corporativo_zonas', 'corporativo_coberturas'])),
     ]);
-    const tipos = await todo('tc_tipos', delMes).catch(() => null);
-    S.D = { carga, mes, finMes, tipos, cal, diario, ases, emb, med, metasA, asignaciones: asig.filter((a) => a.equipo !== CORP), fer, comp, acc, sal, compDia, corpZonas: cfgCorp.find((c) => c.clave === 'corporativo_zonas')?.valor || {},
+    const [tipos, tiempos] = await Promise.all([todo('tc_tipos', delMes).catch(() => null), todo('tc_tiempos', delMes).catch(() => null)]);
+    S.D = { carga, mes, finMes, tipos, tiempos, cal, diario, ases, emb, med, metasA, asignaciones: asig.filter((a) => a.equipo !== CORP), fer, comp, acc, sal, compDia, corpZonas: cfgCorp.find((c) => c.clave === 'corporativo_zonas')?.valor || {},
       corpCob: cfgCorp.find((c) => c.clave === 'corporativo_coberturas')?.valor || [] };
     S.M = modelo(S.D);
     S.MA = await modeloAnterior();
@@ -1546,6 +1546,76 @@ function sumaTipo(rows) {
   o.aprobados = o.formalizados + o.aprobados_sin_formalizar + o.pre_analisis + o.tud;
   return o;
 }
+// ---- tiempos del proceso (tabla tc_tiempos): créditos formalizados en el mes por tiempo de cada etapa
+// Etapa 1: solicitud -> aprobación, en días hábiles (la solicitud no trae hora en Genesis). Etapa 2: aprobación -> formalización.
+const TM_A = [['a0', 'Mismo día', (d) => d === 0, 'ok'], ['a1', '1 día', (d) => d === 1, 'info'], ['a2', '2 a 3 días', (d) => d >= 2 && d <= 3, 'warn'], ['a3', '4 días o más', (d) => d >= 4, 'bad']];
+const TM_F = [['f0', 'Menos de 2 h', 0, 'ok'], ['f1', 'Mismo día, 2 h o más', 1, 'info'], ['f2', 'Día hábil siguiente', 2, 'warn'], ['f3', '2 días hábiles o más', 3, 'bad']];
+function sumaTiempos(rows) {
+  const o = { n: 0, hist: {} };
+  for (const k of [...TM_A, ...TM_F]) o[k[0]] = 0;
+  for (const r of rows) {
+    const n = +r.n, d = +r.d_aprob;
+    o.n += n; o.hist[d] = (o.hist[d] || 0) + n;
+    for (const [k, , f] of TM_A) if (f(d)) o[k] += n;
+    for (const [k, , e] of TM_F) if (+r.e_form === e) o[k] += n;
+  }
+  // mediana de días hábiles hasta la aprobación (la mitad de los créditos se aprobó en ese tiempo o menos)
+  let acum = 0; o.med = null;
+  for (const d of Object.keys(o.hist).map(Number).sort((a, b) => a - b)) { acum += o.hist[d]; if (acum >= o.n / 2) { o.med = d; break; } }
+  o.mismoF = o.n ? (o.f0 + o.f1) / o.n : null;
+  return o;
+}
+const fDias = (d) => (d == null ? '—' : d === 0 ? 'mismo día' : d >= 10 ? '10+ días' : `${d} día${d === 1 ? '' : 's'}`);
+function barraTiempos(o, ks) {
+  return `<div class="emb-bar tm-bar" role="img" aria-label="${ks.map((k) => `${k[1]} ${o[k[0]]}`).join(', ')}">${ks.filter((k) => o[k[0]]).map((k) =>
+    `<i class="${k[3]}" style="flex:${o[k[0]]}" title="${k[1]}: ${o[k[0]]} (${fP(o[k[0]] / o.n, 0)})"></i>`).join('')}</div>
+    <div class="emb-ley">${ks.map((k) => `<span><i class="tm ${k[3]}"></i>${k[1]} <b>${fP(o.n ? o[k[0]] / o.n : null, 0)}</b></span>`).join('')}</div>`;
+}
+function cajaTiempos(eq) {
+  const cab = `<div class="fm-cab"><h3>⏱️ Tiempos del proceso — créditos formalizados en el mes</h3><span class="muted small">De la solicitud a la aprobación y de la aprobación al desembolso</span></div>`;
+  if (!S.D.tiempos) return `<div class="caja">${cab}<p class="muted">Falta activar los tiempos del proceso: hay que correr <b>supabase/2026-12-16_tiempos_proceso.sql</b> en Supabase y volver a hacer la carga.</p></div>`;
+  const ok_ = entraEn(eq), rows = S.D.tiempos.filter((r) => ok_(r.equipo, r.nit));
+  if (!rows.length) return `<div class="caja">${cab}<p class="muted">${S.D.tiempos.length ? 'Sin créditos formalizados en el mes para este equipo.' : 'Los tiempos aparecen con la próxima carga diaria.'}</p></div>`;
+  const T = sumaTiempos(rows), P = sumaTiempos(S.D.tiempos);
+  const subs = eq === TOTAL ? [...CANALES, ...ZONAS['Zona 1'], ...ZONAS['Zona 2'], CORP] : eq === CDN ? [...CDNS, CORP] : eq in ZONAS ? ZONAS[eq] : [];
+  const vista = S.tmVista && (S.tmVista !== 'equipo' || subs.length) ? S.tmVista : subs.length ? 'equipo' : 'persona';
+  const grupos = vista === 'equipo' ? subs.map((e) => ({ k: lbl(e), eq: e, o: sumaTiempos(rows.filter((r) => entraEn(e)(r.equipo, r.nit))) }))
+    : (() => { const G = {}; for (const r of rows) (G[vista === 'persona' ? r.nit : r.tipo] ||= []).push(r);
+      return Object.entries(G).map(([k, l]) => ({ k: vista === 'persona' ? l[0].promotor : tipoNom(k), eq: vista === 'persona' && subs.length ? l[0].equipo : null, sin: k.startsWith('(sin'), o: sumaTiempos(l) })); })();
+  const L = grupos.filter((g) => g.o.n).sort((a, b) => (vista === 'equipo' ? 0 : a.sin - b.sin || b.o.n - a.o.n));
+  // % aprobado en 0-1 días y % formalizado el mismo día: verde/rojo contra el total del equipo elegido
+  const vs = (v, ref) => (v == null ? '—' : `<span class="${ref == null ? '' : v >= ref + 0.005 ? 'pos' : v <= ref - 0.005 ? 'neg' : ''}">${fP(v, 0)}</span>`);
+  const rap = (o) => (o.n ? (o.a0 + o.a1) / o.n : null);
+  const celdas = (o, ref) => `<td class="num" data-et="Créditos"><b>${fN(o.n)}</b></td>
+    ${TM_A.map(([k, t]) => `<td class="num" data-et="${t}">${o[k] ? fP(o[k] / o.n, 0) : '<span class="muted">—</span>'}</td>`).join('')}
+    <td class="num" data-et="Aprobado en 0 a 1 día">${ref ? vs(rap(o), rap(ref)) : `<b>${fP(rap(o), 0)}</b>`}</td>
+    <td class="num" data-et="Típico (mediana)">${fDias(o.med)}</td>
+    <td class="num c" data-et="Formalizado el mismo día">${ref ? vs(o.mismoF, ref.mismoF) : `<b>${fP(o.mismoF, 0)}</b>`}</td>
+    <td class="num" data-et="Menos de 2 h">${o.f0 ? fP(o.f0 / o.n, 0) : '<span class="muted">—</span>'}</td>
+    <td class="num" data-et="2 días hábiles o más">${o.f3 ? fP(o.f3 / o.n, 0) : '<span class="muted">—</span>'}</td>`;
+  const nomCol = { equipo: 'Equipo', persona: 'Asesor', producto: 'Producto' }[vista];
+  const tabla = `<table class="t resp tdia tm-t"><thead><tr><th>${nomCol}</th><th class="num">Créditos</th>
+      ${TM_A.map(([, t]) => `<th class="num">${t}<div class="th-sub">a aprobar</div></th>`).join('')}<th class="num">0 a 1 día<div class="th-sub">a aprobar</div></th><th class="num">Típico<div class="th-sub">a aprobar</div></th>
+      <th class="num c">Mismo día<div class="th-sub">a formalizar</div></th><th class="num">Menos de 2 h<div class="th-sub">a formalizar</div></th><th class="num">2+ días<div class="th-sub">a formalizar</div></th></tr></thead><tbody>
+    ${L.map((g, i) => `<tr class="${g.sin ? 'salio' : ''}"><td data-et="${nomCol}">${vista === 'equipo' ? `<a href="#" data-ficha="${esc(g.eq)}">${esc(g.k)}</a>` : `<span class="muted">${i + 1}.</span> ${esc(g.k)}${g.eq ? ` <span class="muted small">· ${esc(nom(g.eq))}</span>` : ''}`}</td>${celdas(g.o, T)}</tr>`).join('')}
+    <tr class="tot"><td data-et="${nomCol}">${esc(eq in ZONAS ? 'Total ' + eq : lbl(eq))}</td>${celdas(T, null)}</tr></tbody></table>`;
+  const ctrl = `<div class="fila tipo-ctrl"><div class="seg" role="group" aria-label="Ver"><span>Ver</span>
+    ${[...(subs.length ? [['equipo', 'Por equipo']] : []), ['persona', 'Por persona'], ['producto', 'Por producto']].map(([k, t]) => `<button type="button" data-tmvista="${k}" class="${vista === k ? 'on' : ''}" aria-pressed="${vista === k}">${t}</button>`).join('')}</div></div>`;
+  const ref = eq !== TOTAL ? ` <span class="muted small">· país: ${fDias(P.med)}</span>` : '';
+  return `<div class="caja">${cab}
+    <div class="dos tm-dos">
+      <div><h4>1 · De la solicitud a la aprobación</h4>
+        <div class="tm-cifra"><b>${fDias(T.med)}</b><span>típico (la mitad se aprueba en ese tiempo o menos)${ref}</span></div>
+        ${barraTiempos(T, TM_A)}</div>
+      <div><h4>2 · De la aprobación a la formalización</h4>
+        <div class="tm-cifra"><b>${fP(T.mismoF, 0)}</b><span>se formaliza el mismo día que se aprueba${eq !== TOTAL ? ` <span class="muted small">· país: ${fP(P.mismoF, 0)}</span>` : ''}</span></div>
+        ${barraTiempos(T, TM_F)}</div>
+    </div>
+    ${ctrl}<div class="tabla-wrap">${tabla}</div>
+    <p class="small muted">Créditos formalizados en el mes según la bitácora de Genesis (${fN(T.n)} de este equipo). Días hábiles: lunes a sábado, sin domingos ni feriados.
+      La solicitud no trae hora en Genesis, por eso la primera etapa se mide en días y no en horas. En verde o rojo: mejor o peor que el total ${esc(eq in ZONAS ? 'de la zona' : eq === TOTAL ? 'del país' : 'del equipo')}.</p></div>`;
+}
+
 function cajaTipos(eq) {
   const cab = `<div class="fm-cab"><h3>🧾 Tipo de crédito — aporte por producto</h3><span class="muted small">El % es cuánto pesa cada producto en el total de cada etapa</span></div>`;
   if (!S.D.tipos) return `<div class="caja">${cab}<p class="muted">Falta activar el tipo de crédito: hay que correr <b>supabase/2026-12-15_tipos_credito.sql</b> en Supabase y volver a hacer la carga.</p></div>`;
@@ -1668,12 +1738,14 @@ function pintarHallazgos() {
   const V = $('vHallazgos');
   V.innerHTML = `${navEquipo(eq)}
     ${cajaTipos(eq)}
+    ${cajaTiempos(eq)}
     ${cajaGente(eq)}
     ${cajaHallazgos(eq)}
     ${cajaAcciones(eq).replace('<h3>Acciones</h3>', `<div class="fm-cab"><h3>Acciones y seguimiento</h3><span class="muted small">${puedeEditar(eq) ? '✎ Agregue todas las que necesiten' : ''}</span></div>`)}`;
   $('selFicha').onchange = (e) => { S.ficha = e.target.value; pintar(); };
   V.querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; pintar(); }));
   V.querySelectorAll('[data-tvista]').forEach((b) => (b.onclick = () => { S.tipoVista = b.dataset.tvista; pintar(); }));
+  V.querySelectorAll('[data-tmvista]').forEach((b) => (b.onclick = () => { S.tmVista = b.dataset.tmvista; pintar(); }));
   V.querySelectorAll('[data-hmodo]').forEach((b) => (b.onclick = () => { S.hallModo = b.dataset.hmodo; pintar(); }));
   const to = $('tipoOrd'); if (to) to.onchange = (e) => { S.tipoOrden = e.target.value; pintar(); };
   const f = $('fHall');

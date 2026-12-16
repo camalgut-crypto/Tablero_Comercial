@@ -291,6 +291,14 @@ En Números del equipo: por canal y zona, cuántas personas colocan casi todos l
 
 ---
 
+### 7.9 Tiempos del proceso
+
+En Hallazgos, para el equipo elegido: créditos formalizados en el mes según la bitácora de Genesis (tabla `tc_tiempos`, migración `supabase/2026-12-16_tiempos_proceso.sql`).
+
+- **De la solicitud a la aprobación**, en días hábiles (lunes a sábado, sin domingos ni feriados): mismo día, 1 día, 2 a 3 días, 4 o más, y el tiempo típico (mediana). Genesis guarda la fecha de la solicitud sin hora, por eso esta etapa no se mide en horas.
+- **De la aprobación a la formalización**: menos de 2 horas, el mismo día, el día hábil siguiente y 2 días hábiles o más.
+- Por equipo (en el total, el CDN y las zonas), por persona y por producto. El % aprobado en 0 a 1 día y el % formalizado el mismo día salen en verde o rojo contra el total del equipo elegido.
+
 ## 8. Requisitos no funcionales
 
 - **Funcionar bien en el celular:** la mayoría de líderes lo ve ahí. Las tablas se convierten en tarjetas y los encabezados quedan fijos al hacer scroll.
