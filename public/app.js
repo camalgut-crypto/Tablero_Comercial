@@ -1,4 +1,4 @@
-/* Tablero Comercial 4DX — Nicaragua.
+/* Tablero Comercial Nicaragua (metodología 4DX).
    Datos: Supabase (tablas tc_*). El proceso de carga sube totales por día y equipo BASE
    (CDN, Corporativo, canal, Sin asignar); aquí se suman zonas, CDN y Total.
    Corporativo es el comodín del CDN: ejecutivos sin sucursal que suman al CDN y, cada uno, a la zona que
@@ -190,12 +190,22 @@ async function cargar() {
       corpCob: cfgCorp.find((c) => c.clave === 'corporativo_coberturas')?.valor || [] };
     S.M = modelo(S.D);
     S.MA = await modeloAnterior();
-    $('corte').textContent = `${nombreMes(mes)} · datos al ${fFecha(carga.datos_hasta)}`;
+    S.ultSeg = (await sb.from('tc_seguimiento').select('fecha,actualizado').order('fecha', { ascending: false }).limit(1)).data?.[0] || S.ultSeg || null;
+    pintarCorte();
     $('cargando').hidden = true;
     pintar();
   } catch (err) {
     $('cargando').hidden = true; $('aviso').hidden = false; $('aviso').textContent = 'No se pudieron leer los datos: ' + errMsg(err);
   }
+}
+
+// Encabezado: mes y última actualización (la carga diaria del CIT o el último corte en vivo, lo más reciente)
+function pintarCorte() {
+  const D = S.D; if (!D) return;
+  const hora = (t) => new Date(t).toLocaleString('es-NI', { timeZone: 'America/Managua', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/\//g, '-').replace(',', '');
+  const tCarga = D.carga.cargado_en, tSeg = S.ultSeg?.actualizado, t = tSeg && (!tCarga || new Date(tSeg) > new Date(tCarga)) ? tSeg : tCarga;
+  $('corte').textContent = `${nombreMes(D.mes)} · actualizado ${t ? hora(t) : fFecha(D.carga.datos_hasta)}`;
+  $('corte').title = `Colocación oficial (CIT) al ${fFecha(D.carga.datos_hasta)}${tSeg ? ` · seguimiento en vivo (bitácora) a las ${hora(tSeg)}` : ''}`;
 }
 
 let recarga;
@@ -204,6 +214,7 @@ function suscribir() {
     if (!p.table?.startsWith('tc_')) return;
     if (p.table === 'tc_seguimiento') {  // corte en vivo: solo se vuelve a leer ese día
       const f = p.new?.fecha || p.old?.fecha;
+      if (p.new?.actualizado) { S.ultSeg = { fecha: p.new.fecha, actualizado: p.new.actualizado }; pintarCorte(); }
       if (S.vivo && f) { delete S.vivo[f]; if (S.vista === 'seguimiento') cargarVivo(f); }
       return;
     }
@@ -692,16 +703,28 @@ function pintarAgenda() {
   $('vAgenda').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar(); }));
 }
 
+// Prestamito en cada pestaña, con un consejo según lo que se ve
+const PRESTAMITO = {
+  marcador: ['trofeo', '¡Así vamos! Verde va en camino, amarillo y rojo piden acción.'],
+  ficha: ['estrategia', 'Explique el porqué del resultado, no solo el número.'],
+  hallazgos: ['pensando', 'Máximo 3 hallazgos: ¿qué pasó y por qué?'],
+  compdia: ['meta', 'Comprometa lo que de verdad va a formalizar hoy.'],
+  seguimiento: ['saludando', 'Lo aprobado sin formalizar es el cierre del día: ¡a darle seguimiento!'],
+  numeros: ['estrategia', '¿Quién coloca todos los días? La constancia gana el mes.'],
+  cumplimiento: ['trofeo', 'Lo prometido es deuda: ¿cumplimos lo que comprometimos?'],
+};
 // Barra para volver a la agenda desde cualquier pestaña (y en qué paso de la reunión va)
 function barraAgenda() {
-  const el = $('volverAgenda');
-  el.hidden = S.vista === 'agenda' || esPais();
+  const el = $('volverAgenda'), pm = PRESTAMITO[S.vista];
+  el.hidden = S.vista === 'agenda' || (esPais() && !pm);
   if (el.hidden) { el.innerHTML = ''; return; }
+  const tip = pm ? `<div class="prest-tip"><img src="img/prestamito_${pm[0]}.png" alt=""><span>${esc(pm[1])}</span></div>` : '';
+  if (esPais()) { el.innerHTML = tip; return; }
   const p = PASOS.find((x) => x.vista === S.vista), sig = p && PASOS.find((x) => x.n === p.n + 1);
   const nombreTab = Object.fromEntries(TABS.map(([k, t]) => [k, t]));
   el.innerHTML = `<button type="button" class="btn lin mini" data-volver="1">← Volver a la agenda</button>
     ${p ? `<span class="small muted">Paso <b>${p.n}</b> de ${PASOS.length} · ${esc(p.titulo)}</span>` : ''}
-    ${sig ? `<button type="button" class="btn lin mini der" data-sig="${sig.vista}">Paso ${sig.n}: ${esc(nombreTab[sig.vista])} →</button>` : ''}`;
+    ${sig ? `<button type="button" class="btn lin mini" data-sig="${sig.vista}">Paso ${sig.n}: ${esc(nombreTab[sig.vista])} →</button>` : ''}${tip}`;
   const ir = (v) => { S.vista = v; pintar(); window.scrollTo(0, 0); };
   const v = el.querySelector('[data-volver]'); if (v) v.onclick = () => ir('agenda');
   const b = el.querySelector('[data-sig]');
@@ -908,10 +931,10 @@ async function foto(id, nombre) {
     const el = $(id), ancho = Math.max(el.scrollWidth, ...[...el.querySelectorAll('table')].map((t) => t.scrollWidth + 40));
     const c = await window.html2canvas(el, { backgroundColor: getComputedStyle(document.body).backgroundColor, scale: 2, windowWidth: ancho + 100,
       onclone: (doc) => { const k = doc.getElementById(id); k.style.width = ancho + 'px'; k.querySelectorAll('.tabla-wrap').forEach((w) => { w.style.overflow = 'visible'; w.style.maxHeight = 'none'; }); } });
-    const archivo = '4DX_' + nombre.replace(/[^\wáéíóúñÁÉÍÓÚÑ.\-]+/g, '_') + '.png';
+    const archivo = 'Tablero_' + nombre.replace(/[^\wáéíóúñÁÉÍÓÚÑ.\-]+/g, '_') + '.png';
     const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
     const file = new File([blob], archivo, { type: 'image/png' });
-    if (navigator.canShare?.({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) { await navigator.share({ files: [file], title: 'Tablero 4DX' }); return; }
+    if (navigator.canShare?.({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) { await navigator.share({ files: [file], title: 'Tablero Comercial Nicaragua' }); return; }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = archivo; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800);
     toast('Imagen descargada: lista para WhatsApp');
