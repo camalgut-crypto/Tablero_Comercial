@@ -143,12 +143,53 @@ $('irLogin').onclick = (e) => { e.preventDefault(); mostrarForma('flog'); };
 const salir = async () => { await sb.auth.signOut(); location.reload(); };
 $('btnSalir').onclick = salir; $('btnSalirPend').onclick = salir;
 
+// ---- Botón Actualizar (como en Cosechas vs Cobro): deja una solicitud que atiende el proceso de la computadora
+function avisoAct(texto, error = false) {
+  $('avisoAct').hidden = !texto; $('avisoAct').textContent = texto || ''; $('avisoAct').classList.toggle('error', error);
+}
+$('btnActualizar').onclick = async () => {
+  const btn = $('btnActualizar'), espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const hora = (t) => new Date(t).toLocaleTimeString('es-NI', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Managua' });
+  // una actualización "procesando" de hace más de 40 minutos se da por interrumpida (la PC se apagó a media carga)
+  const enCurso = async () => ok(await sb.from('tc_actualizaciones').select('id,tipo,iniciado_en,solicitado_nombre,maquina')
+    .eq('estado', 'procesando').gte('iniciado_en', new Date(Date.now() - 40 * 60e3).toISOString()).order('id', { ascending: false }).limit(1))[0];
+  const avisoEnCurso = (c) => {
+    avisoAct(`Ya hay una actualización en curso (${c.tipo === 'automatica' ? 'automática' : c.solicitado_nombre || 'solicitada'}, iniciada a las ${hora(c.iniciado_en)}). `
+      + 'Espere unos minutos: los datos se recargan solos al terminar. No hace falta volver a darle a Actualizar.');
+    btn.textContent = 'Actualización en curso…';
+  };
+  btn.disabled = true; btn.textContent = 'Actualizando…';
+  try {
+    const actual = await enCurso();
+    const id = actual ? actual.id : ok(await sb.rpc('tc_pedir_actualizacion'));
+    if (actual) avisoEnCurso(actual); else avisoAct('Actualización pedida: en un momento la computadora del proceso la toma…');
+    const t0 = Date.now();
+    for (;;) {
+      await espera(5000);
+      const e = ok(await sb.from('tc_actualizaciones').select('estado,mensaje').eq('id', id).single());
+      if (e.estado === 'ok') {
+        if (S.vivo) S.vivo = {};
+        await cargar(); avisoAct(''); toast(`Datos actualizados${e.mensaje ? ': ' + e.mensaje : ''}`, 5000); break;
+      }
+      if (e.estado === 'error') { avisoAct(`La actualización falló: ${e.mensaje || ''}`, true); break; }
+      if (e.estado === 'procesando') { if (!actual) { btn.textContent = 'Procesando…'; avisoAct('Actualizando: consultando la bitácora y el motor (menos de un minuto)…'); } continue; }
+      if (Date.now() - t0 > 60000) {  // sigue pendiente: ¿el proceso está ocupado con otra o no está corriendo?
+        const otra = await enCurso();
+        if (otra) { avisoEnCurso(otra); continue; }
+        avisoAct('El proceso de actualización no respondió: las computadoras que lo ejecutan pueden estar apagadas o sin VPN. Se muestran los últimos datos cargados; la solicitud queda en cola.', true);
+        break;
+      }
+    }
+  } catch (err) { avisoAct(`No se pudo pedir la actualización: ${errMsg(err)}`, true); }
+  finally { btn.disabled = false; btn.textContent = '↻ Actualizar'; }
+};
+
 function aplicarTema(t) { document.documentElement.dataset.tema = t; localStorage.setItem('tc_tema', t); }
 $('btnTema').onclick = () => aplicarTema(document.documentElement.dataset.tema === 'oscuro' ? 'claro' : 'oscuro');
 
 // ------------------------------------------------------------------ pestañas
 const TABS = [['agenda', 'Agenda'], ['marcador', 'Marcador'], ['ficha', 'Fichas'], ['hallazgos', 'Hallazgos'], ['compdia', 'Compromiso'],
-  ['seguimiento', 'Seguimiento'], ['numeros', 'Equipo'], ['cumplimiento', 'Cumplimiento']];
+  ['numeros', 'Equipo'], ['seguimiento', 'Seguimiento'], ['cumplimiento', 'Cumplimiento']];
 function armarTabs() {
   const tabs = esPais() ? TABS.filter(([k]) => VISTAS_PAIS.includes(k)) : [...TABS];
   if (esGerencia()) tabs.push(['auditoria', 'Auditoría']);

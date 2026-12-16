@@ -6,6 +6,7 @@ Hoy el tablero se actualiza desde la computadora de Carlos Álvarez. Con esta in
 |---|---|---|
 | Seguimiento del día en vivo | Cada 30 min: 7:00, 7:30… 19:00 | 7:15, 7:45… 19:15, solo si nadie actualizó en los últimos 25 min |
 | Carga diaria (colocación del CIT) | 7:30 | 8:00, solo si hoy no hubo carga |
+| Botón **Actualizar** del tablero | Escucha mientras la sesión esté abierta | También escucha; cada pedido lo toma una sola computadora |
 
 Días: lunes a sábado para el seguimiento; todos los días para la carga diaria.
 
@@ -32,9 +33,10 @@ El instalador:
 
 - deja el proceso en `%LOCALAPPDATA%\TableroComercial`;
 - guarda las contraseñas en el Administrador de credenciales de Windows de **ese** usuario;
-- crea dos tareas programadas:
+- crea tres tareas programadas:
   - "Tablero Comercial - Seguimiento del dia (respaldo)"
   - "Tablero Comercial - Carga diaria (respaldo)"
+  - "Tablero Comercial - Escucha del boton Actualizar" (arranca al iniciar sesión)
 
 ## Después
 
@@ -42,7 +44,7 @@ El instalador:
 - **Para actualizar el proceso** cuando haya cambios: volver a dar doble clic en `INSTALAR.cmd`. Descarga la última versión y no vuelve a pedir las contraseñas.
 - Registro de lo que hizo: `%LOCALAPPDATA%\TableroComercial\worker\logs\seguimiento.log` y `actualizar.log`.
 - **Para quitarlo**:
-  1. Borrar las dos tareas "(respaldo)" en el Programador de tareas.
+  1. Borrar las tres tareas "Tablero Comercial" en el Programador de tareas.
   2. Borrar la carpeta `%LOCALAPPDATA%\TableroComercial`.
   3. Borrar las credenciales `modulo_garantias_sql` y `tablero_comercial_supabase` en el Administrador de credenciales.
 

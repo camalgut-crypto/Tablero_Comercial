@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2026121608">
+  <link rel="stylesheet" href="styles.css?v=2026121610">
 </head>
 <body>
   <!-- ============ Ingreso ============ -->
@@ -68,6 +68,7 @@
       <div class="tit">Tablero <span>Comercial Nicaragua</span></div>
       <div class="acciones">
         <span id="corte" class="small"></span>
+        <button id="btnActualizar" class="btn sec mini" title="Pedir datos nuevos (seguimiento del día y, si falta, la carga diaria)">↻ Actualizar</button>
         <button id="btnTema" class="btn sec mini" title="Modo claro / oscuro">◐</button>
         <span class="yo"><span id="yoNombre"></span> <span class="chip" id="yoRol"></span></span>
         <button id="btnSalir" class="btn sec mini">Salir</button>
@@ -76,6 +77,7 @@
     <nav class="tabs" id="tabs"></nav>
     <main>
       <div id="aviso" class="aviso" hidden></div>
+      <div id="avisoAct" class="aviso" hidden></div>
       <div id="cargando" class="cargando"><img src="img/prestamito_pensando.png" alt=""><p>Cargando…</p></div>
       <div id="volverAgenda" class="volver-agenda" hidden></div>
       <section id="vAgenda" class="vista" hidden></section>
@@ -98,6 +100,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.3/dist/umd/supabase.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="config.js?v=2026121203"></script>
-  <script src="app.js?v=2026121608"></script>
+  <script src="app.js?v=2026121610"></script>
 </body>
 </html>

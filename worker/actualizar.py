@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tc import calculos, fuentes  # noqa: E402
+from tc import calculos, fuentes, registro  # noqa: E402
 from tc.conexion import RAIZ, leer_config  # noqa: E402
 from tc.nube import Supabase  # noqa: E402
 
@@ -33,29 +33,36 @@ def subir(sb, cfg, fecha: date, correcciones: dict, feriados: dict, que: str):
     return p
 
 
-def main(fecha: date, si_hace_falta: bool = False):
+def main(fecha: date, si_hace_falta: bool = False, registrar: bool = True) -> str:
+    """registrar=False cuando lo llama escuchar.py (la solicitud del botón ya está registrada)."""
     cfg = leer_config()
     sb = Supabase(cfg["supabase"])
     if si_hace_falta and sb.leer("tc_cargas", f"&fecha_carga=eq.{fecha.isoformat()}&limit=1", cols="id"):
         log.info("Hoy ya hay una carga (la subió otra computadora): no hace falta.")
-        return
-    correcciones = {r["llave"]: r["nit_promotor"] for r in sb.leer("tc_correcciones")}
-    feriados = {date.fromisoformat(r["fecha"]): float(r["valor"]) for r in sb.leer("tc_feriados")}
-    # 1) Mes anterior completo (para comparar al mismo corte). Con fecha = día 1 del mes en curso,
-    #    el período es el mes anterior entero. Se sube primero para que la última carga sea la del mes en curso.
-    inicio, _, _ = calculos.periodo(fecha)
+        return "La carga diaria de hoy ya estaba hecha"
+    id_act = registro.abrir(sb, "Carga diaria") if registrar else None
     try:
-        pa = subir(sb, cfg, inicio, correcciones, feriados, "mes anterior")
-        for a in pa["avisos"]:
-            if "Genesis" in a:
-                log.info("Aviso (mes anterior): %s", a)
-    except Exception:
-        log.exception("No se pudo subir el mes anterior; se sigue con el mes en curso")
-    # 2) Mes en curso
-    p = subir(sb, cfg, fecha, correcciones, feriados, "mes en curso")
-    for a in p["avisos"]:
-        log.info("Aviso: %s", a)
-
+        correcciones = {r["llave"]: r["nit_promotor"] for r in sb.leer("tc_correcciones")}
+        feriados = {date.fromisoformat(r["fecha"]): float(r["valor"]) for r in sb.leer("tc_feriados")}
+        # 1) Mes anterior completo (para comparar al mismo corte). Con fecha = día 1 del mes en curso,
+        #    el período es el mes anterior entero. Se sube primero para que la última carga sea la del mes en curso.
+        inicio, _, _ = calculos.periodo(fecha)
+        try:
+            pa = subir(sb, cfg, inicio, correcciones, feriados, "mes anterior")
+            for a in pa["avisos"]:
+                if "Genesis" in a:
+                    log.info("Aviso (mes anterior): %s", a)
+        except Exception:
+            log.exception("No se pudo subir el mes anterior; se sigue con el mes en curso")
+        # 2) Mes en curso
+        p = subir(sb, cfg, fecha, correcciones, feriados, "mes en curso")
+        for a in p["avisos"]:
+            log.info("Aviso: %s", a)
+    except Exception as e:
+        registro.cerrar(Supabase(cfg["supabase"]), id_act, "error", f"Carga diaria: {e}")
+        raise
+    registro.cerrar(Supabase(cfg["supabase"]), id_act, "ok", "Carga diaria del CIT")
+    return "Carga diaria del CIT"
 
 if __name__ == "__main__":
     try:

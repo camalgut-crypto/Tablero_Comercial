@@ -75,9 +75,19 @@ Register-ScheduledTask -TaskName 'Tablero Comercial - Carga diaria (respaldo)' -
   -Action (New-ScheduledTaskAction -Execute $pyw -Argument "`"$destino\worker\actualizar.py`" --si-hace-falta" -WorkingDirectory $destino) `
   -Trigger (New-ScheduledTaskTrigger -Daily -At 08:00) -Settings $ajustes -Description 'Respaldo: hace la carga diaria si la computadora principal no la hizo hoy.' | Out-Null
 
+$escucha = 'Tablero Comercial - Escucha del boton Actualizar'
+Register-ScheduledTask -TaskName $escucha -Force `
+  -Action (New-ScheduledTaskAction -Execute $pyw -Argument "`"$destino\worker\escuchar.py`"" -WorkingDirectory $destino) `
+  -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME") `
+  -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) `
+  -Description 'Atiende el botón Actualizar del tablero (si las dos computadoras escuchan, solo una toma cada solicitud).' | Out-Null
+Stop-ScheduledTask -TaskName $escucha -ErrorAction SilentlyContinue
+Start-ScheduledTask -TaskName $escucha
+
 Write-Host ''
 Write-Host 'Listo. Esta computadora queda de respaldo:' -ForegroundColor Green
 Write-Host ' - Seguimiento del día: cada 30 minutos (7:15 a 19:15, lunes a sábado), solo si la principal no actualizó.'
 Write-Host ' - Carga diaria: 8:00, solo si hoy no hubo carga.'
+Write-Host ' - Botón Actualizar del tablero: escuchando mientras la sesión esté abierta.'
 Write-Host " - Registro: $destino\worker\logs"
 Write-Host 'Las tareas corren con la sesión de este usuario abierta y la VPN conectada.'

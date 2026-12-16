@@ -14,7 +14,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tc import seguimiento  # noqa: E402
+from tc import registro, seguimiento  # noqa: E402
 from tc.conexion import RAIZ, conectar, leer_config  # noqa: E402
 from tc.nube import Supabase  # noqa: E402
 
@@ -59,17 +59,27 @@ def hay_corte_reciente(sb: Supabase, hoy: date) -> bool:
     return datetime.now(t.tzinfo) - t < timedelta(minutes=MINUTOS_RESPALDO)
 
 
-def main(hoy: date, si_hace_falta: bool = False):
+def main(hoy: date, si_hace_falta: bool = False, registrar: bool = True) -> str:
+    """registrar=False cuando lo llama escuchar.py (la solicitud del botón ya está registrada)."""
     cfg = leer_config()
-    if si_hace_falta and hay_corte_reciente(Supabase(cfg["supabase"]), hoy):
+    sb = Supabase(cfg["supabase"])
+    if si_hace_falta and hay_corte_reciente(sb, hoy):
         log.info("Otra computadora subió un corte hace menos de %d minutos: no hace falta.", MINUTOS_RESPALDO)
-        return
-    d = leer(cfg["servidor"], hoy)
-    paq = seguimiento.preparar(d["bitacora"], d["motor"], d["promotores"], d["hist"], hoy, datetime.now().astimezone())
-    Supabase(cfg["supabase"]).rpc("tc_seguimiento_cargar", {"p_fecha": paq["fecha"], "p": paq})
+        return "No hacía falta: hay un corte reciente"
+    id_act = registro.abrir(sb, "Seguimiento del día") if registrar else None
+    try:
+        d = leer(cfg["servidor"], hoy)
+        paq = seguimiento.preparar(d["bitacora"], d["motor"], d["promotores"], d["hist"], hoy, datetime.now().astimezone())
+        Supabase(cfg["supabase"]).rpc("tc_seguimiento_cargar", {"p_fecha": paq["fecha"], "p": paq})
+    except Exception as e:
+        registro.cerrar(Supabase(cfg["supabase"]), id_act, "error", f"Seguimiento: {e}")
+        raise
     g = pd.Series([f["g"] for f in paq["filas"]]).value_counts().to_dict()
+    msg = f"Seguimiento del día: {len(paq['filas'])} solicitudes, última formalización {paq['meta']['ult_form'] or '—'}"
+    registro.cerrar(sb, id_act, "ok", msg)
     log.info("Seguimiento %s subido: %d solicitudes %s, última formalización %s, %% histórico %s.",
              paq["fecha"], len(paq["filas"]), g, paq["meta"]["ult_form"], paq["meta"]["hist"].get("pct"))
+    return msg
 
 
 if __name__ == "__main__":
