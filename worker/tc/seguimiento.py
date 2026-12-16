@@ -160,6 +160,8 @@ def pendientes(pend: pd.DataFrame | None, pr: pd.DataFrame, hoy: date) -> list[d
     if pend is None or pend.empty:
         return []
     p = pend.copy()
+    if "en_cit" in p.columns:  # los que ya están en la colocación del CIT van en porformalizar()
+        p = p[pd.to_numeric(p.en_cit, errors="coerce").fillna(0) == 0]
     p["f_apr"] = _fecha(p.Fecha_Aprobado)
     p = p[p.f_apr.notna()]
     p["nit"] = p.Cedula_Promotor.map(_nit)
@@ -176,6 +178,33 @@ def pendientes(pend: pd.DataFrame | None, pr: pd.DataFrame, hoy: date) -> list[d
                     "est": est, "motor": est == "APROBADO POR MOTOR", "m": float(f.monto),
                     "fa": f.f_apr.date().isoformat(), "d": max((hoy - f.f_apr.date()).days, 0)})
     return sorted(out, key=lambda r: (-r["d"], -r["m"]))
+
+
+def porformalizar(pend: pd.DataFrame | None, pr: pd.DataFrame, hoy: date) -> list[dict]:
+    """Ya colocados en el CIT (obligación creada, p. ej. "APROBADO INFORMA") que el ejecutivo todavía no pasa a
+    formalizado en Genesis. d = días hábiles (lunes a sábado) desde la fecha del crédito en el CIT."""
+    from .calculos import _nit
+
+    if pend is None or pend.empty or "en_cit" not in pend.columns:
+        return []
+    p = pend[pd.to_numeric(pend.en_cit, errors="coerce").fillna(0) == 1].copy()
+    if p.empty:
+        return []
+    p["fc"] = pd.to_datetime(p.f_cit, errors="coerce")
+    p["nit"] = p.Cedula_Promotor.map(_nit)
+    p["equipo"] = _equipo(p, pr)
+    num = lambda c: pd.to_numeric(p[c], errors="coerce").replace(0, np.nan)  # noqa: E731
+    p["monto"] = num("m_cit").fillna(num("Monto_Solicitado")).fillna(0).round(2)
+    out = []
+    for f in p.itertuples():
+        fc = f.fc.date() if pd.notna(f.fc) else None
+        d = int(np.busday_count(fc, hoy, weekmask="1111110")) if fc else None
+        out.append({"s": int(f.Num_Solicitud), "ll": str(f.llave or ""), "eq": f.equipo, "nit": f.nit or "",
+                    "prom": " ".join(str(f.Promotor).split()) if pd.notna(f.Promotor) else "",
+                    "tipo": str(f.Tipo_Credito).strip() if pd.notna(f.Tipo_Credito) else "SIN TIPO",
+                    "est": cat.norm_texto(f.Estado), "m": float(f.monto),
+                    "fc": fc.isoformat() if fc else None, "d": max(d, 0) if d is not None else None})
+    return sorted(out, key=lambda r: (-(r["d"] or 0), -r["m"]))
 
 
 def preparar(bitacora: pd.DataFrame, motor: pd.DataFrame, promotores: pd.DataFrame, hist: pd.DataFrame,
@@ -221,5 +250,9 @@ def preparar(bitacora: pd.DataFrame, motor: pd.DataFrame, promotores: pd.DataFra
             "form_sin_monto": sin_monto,
             "hist": ph, "categorias": CATEGORIAS,
             # None = no se pudo leer (el tablero lo dice); [] = no hay aprobados pendientes
-            "pend": pendientes(pend, pr, hoy) if pend is not None else None}
+            "pend": pendientes(pend, pr, hoy) if pend is not None else None,
+            # ya colocados en el CIT y sin pasar a formalizado en Genesis (None = no se pudo leer)
+            "porform": porformalizar(pend, pr, hoy) if pend is not None else None,
+            "foto_cit": (str(pend.foto_cit.dropna().iloc[0])[:10] if pend is not None and "foto_cit" in pend.columns
+                         and pend.foto_cit.notna().any() else None)}
     return {"fecha": hoy.isoformat(), "meta": meta, "filas": filas}

@@ -2215,6 +2215,60 @@ function conectarPend(V, eqSel) {
     try { await navigator.clipboard.writeText(txt); toast('Aprobados copiados: péguelo en WhatsApp'); } catch { toast('No se pudo copiar'); }
   };
 }
+// ---- ya colocados en el CIT y sin pasar a formalizado en Genesis (meta.porform del corte en vivo; sql/seg_pendientes.sql)
+const PF_T = [['f0', '0 a 1 día', 1, 'ok'], ['f1', '2 a 3 días', 3, 'warn'], ['f2', 'Más de 3 días', Infinity, 'bad']];
+const tramoPF = (d) => PF_T.find((t) => (d ?? 0) <= t[2])[0];
+function sumaPF(lista) {
+  const o = { m: 0, n: 0, max: 0 };
+  for (const t of PF_T) o[t[0]] = { m: 0, n: 0 };
+  for (const r of lista) { const t = o[tramoPF(r.d)]; t.m += +r.m; t.n++; o.m += +r.m; o.n++; o.max = Math.max(o.max, r.d ?? 0); }
+  return o;
+}
+const diasH = (d) => `${d ?? 0} día${d === 1 ? '' : 's'}`;
+function cajaPorForm(V, eqSel) {
+  const P = V.meta?.porform;
+  if (P === undefined || P === null) return '';  // corte anterior a esta vista o no se pudo leer (lo avisa la caja de aprobados)
+  const nomSel = eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel), ok_ = entraEn(eqSel), varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel);
+  const mias = P.filter((r) => ok_(r.eq, r.nit)), T = sumaPF(mias);
+  const foto = V.meta?.foto_cit;
+  const cab = `<div class="fm-cab"><h3>Ya colocados sin pasar a formalizado · ${esc(nomSel)}</h3>
+    <div class="der">${foto ? `<span class="small muted">CIT al ${esc(fFecha(foto))}</span>` : ''}
+    ${mias.length ? `<button type="button" class="btn lin mini" id="sPFRes" data-html2canvas-ignore>Copiar para WhatsApp</button>
+    <button type="button" class="btn lin mini" data-foto="segPF" data-html2canvas-ignore title="Descargar como imagen">📷 Foto</button>` : ''}</div></div>`;
+  const G = {};
+  for (const r of mias) (G[r.nit || r.prom || '(sin asesor)'] ||= []).push(r);
+  const porAs = Object.values(G).map((l) => ({ nombre: l[0].prom || '(sin asesor)', eq: l[0].eq, ...sumaPF(l) })).sort((a, b) => b.max - a.max || b.m - a.m);
+  const etqD = (d) => `<span class="etq ${PF_T.find((t) => t[0] === tramoPF(d))[3]}">${d ?? 0}</span>`;
+  const tablaAs = porAs.length ? `<h4 class="vivo-sub">Por asesor</h4><div class="tabla-wrap corta"><table class="t resp tdia"><thead><tr><th>Asesor</th>${varios ? '<th>Equipo</th>' : ''}<th class="num">Créditos</th><th class="num">Monto</th><th class="num">Más antiguo</th></tr></thead><tbody>
+    ${porAs.map((a) => `<tr><td data-et="Asesor">${esc(a.nombre)}</td>${varios ? `<td data-et="Equipo">${esc(nom(a.eq))}</td>` : ''}<td class="num" data-et="Créditos">${fN(a.n)}</td><td class="num" data-et="Monto">${fC(a.m)}</td><td class="num" data-et="Más antiguo">${etqD(a.max)} <span class="muted small">${a.max === 1 ? 'día' : 'días'}</span></td></tr>`).join('')}</tbody></table></div>` : '';
+  const detalle = mias.length ? `<details class="caja det" ${S.seg.pfAbierto ? 'open' : ''} id="sPFDet"><summary>Créditos para pasar a formalizado (${mias.length})</summary>
+    <div class="tabla-wrap corta"><table class="t resp"><thead><tr><th>Crédito</th><th>Solicitud</th><th>Asesor</th>${varios ? '<th>Equipo</th>' : ''}<th>Tipo de crédito</th><th>Estado en Genesis</th><th class="num">Monto</th><th>En el CIT</th><th class="num">Días</th></tr></thead><tbody>
+    ${mias.map((r) => `<tr><td data-et="Crédito" class="nowrap">${esc(r.ll || '—')}</td><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${r.prom ? esc(r.prom) : '<span class="muted">—</span>'}</td>${varios ? `<td data-et="Equipo">${esc(nom(r.eq))}</td>` : ''}
+      <td data-et="Tipo" class="small">${esc(tipoNom(r.tipo))}</td><td data-et="Estado" class="small">${esc(r.est)}</td>
+      <td class="num" data-et="Monto">${+r.m ? fC(r.m) : '<span class="muted">—</span>'}</td><td data-et="En el CIT" class="small">${r.fc ? fFecha(r.fc) : '—'}</td>
+      <td class="num" data-et="Días">${etqD(r.d)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
+  return `<div class="caja" id="segPF">${cab}
+    <p class="small muted">Créditos que ya cuentan en la colocación del CIT (la obligación está creada en Genesis, p. ej. "APROBADO INFORMA") pero el ejecutivo todavía no los pasa a formalizado. Ya suman a la meta; no van en la lista de aprobados sin formalizar. Días = días hábiles (lunes a sábado) desde la fecha del crédito en el CIT; lo normal es pasarlo en 3 días o menos.</p>
+    ${mias.length ? `<div class="cat-tiles"><div class="cat-t"><b>${fM(T.m)}</b><span>Por pasar a formalizado · ${fN(T.n)}</span></div>${PF_T.map((t) => `<div class="cat-t ${t[3]}"><b>${fM(T[t[0]].m)}</b><span>${t[1]} · ${fN(T[t[0]].n)}</span></div>`).join('')}</div>
+    ${tablaAs}${detalle}` : '<p class="small pos">No hay créditos colocados pendientes de pasar a formalizado.</p>'}</div>`;
+}
+function conectarPorForm(V, eqSel) {
+  const det = $('sPFDet');
+  if (det) det.ontoggle = () => { S.seg.pfAbierto = det.open; };
+  const b = $('sPFRes'), P = V?.meta?.porform;
+  if (!b || !P) return;
+  b.onclick = async () => {
+    const ok_ = entraEn(eqSel), mias = P.filter((r) => ok_(r.eq, r.nit)), T = sumaPF(mias), varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel);
+    const G = {};
+    for (const r of mias) (G[r.nit || r.prom || '(sin asesor)'] ||= []).push(r);
+    const ases = Object.values(G).sort((a, b) => Math.max(...b.map((r) => r.d ?? 0)) - Math.max(...a.map((r) => r.d ?? 0)));
+    const txt = `📝 Pasar a formalizado en Genesis (ya colocados en el CIT) · ${eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel)} · ${ddmm(S.seg.f)}\n`
+      + `Total: ${fC(T.m)} (${T.n}) · más de 3 días: ${T.f2.n}\n`
+      + ases.map((l) => `\n${l[0].prom || '(sin asesor)'}${varios ? ` (${nom(l[0].eq)})` : ''}\n`
+        + l.map((r) => `• ${r.ll || 'sol. ' + r.s} · ${fC(r.m)} · ${r.est} · ${diasH(r.d)}`).join('\n')).join('\n');
+    try { await navigator.clipboard.writeText(txt); toast('Lista copiada: péguela en WhatsApp'); } catch { toast('No se pudo copiar'); }
+  };
+}
 function cajaVivo(f, eqSel) {
   const V = S.vivo?.[f];
   if (V === undefined || V === null) return f === hoyManagua() ? '<div class="caja"><p class="muted small">Leyendo el avance en vivo…</p></div>' : '';
@@ -2311,6 +2365,7 @@ function cajaVivo(f, eqSel) {
       <th>Avance vs meta</th><th class="num">Proyección</th><th class="num">Proy. vs meta</th><th class="num">Aprobado s/f · #</th><th class="num">Análisis · TUD</th><th class="num">Rechazos</th></tr></thead><tbody>${tabla}</tbody></table></div>
   </div>
   ${cajaPend(V, eqSel)}
+  ${cajaPorForm(V, eqSel)}
   <div class="caja" id="segRech"><div class="fm-cab"><h3>Rechazos de hoy · ${esc(nomSel)}</h3><span class="muted small">${fN(rech.length)} rechazados</span></div>
     <div class="cat-tiles">${Object.keys(VIVO_CAT).map((c) => `<div class="cat-t ${VIVO_CAT[c][1] || 'gris'}"><b>${fN(porCat[c] || 0)}</b><span>${esc(VIVO_CAT[c][0])}</span></div>`).join('')}</div>
     <div class="dos"><div><h4>Causas más frecuentes</h4>${topC.length ? `<div class="barras-c">${topC.map((c) => `<div class="bc"><span class="bc-n" title="${esc(c.causa)}">${esc(c.causa)}</span>
@@ -2346,7 +2401,7 @@ function conectarVivo(f, eqSel) {
   if (rec) rec.onclick = () => { delete S.vivo[f]; cargarVivo(f); };
   $('vSeguimiento').querySelectorAll('[data-rf]').forEach((b) => (b.onclick = () => { S.seg.rf = b.dataset.rf; pintar(); }));
   const b = $('sVivoRes'), V = S.vivo?.[f];
-  if (V?.filas) conectarPend(V, eqSel);
+  if (V?.filas) { conectarPend(V, eqSel); conectarPorForm(V, eqSel); }
   if (!b || !V?.filas) return;
   b.onclick = async () => {
     const pct = V.meta?.hist?.pct ?? 0, meta = (e) => S.M.U[e]?.dias[f]?.meta || 0;
