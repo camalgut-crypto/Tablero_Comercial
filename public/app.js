@@ -622,9 +622,9 @@ const PASOS = [
     txt: '% de la semana y del mes · ¿cumplió el compromiso de la semana anterior? · cuánta gente de su equipo coloca todos los días, cada 2 y cada 3.' },
   { n: 3, color: 'naranja', quien: 'Cada líder', titulo: 'Hallazgos', vista: 'hallazgos',
     txt: 'Máximo 3: por qué se dio el resultado, no solo el número.' },
-  { n: 4, color: 'cielo', quien: 'Cada líder', titulo: 'Compromiso y acciones', vista: 'numeros',
+  { n: 4, color: 'cielo', quien: 'Cada líder', titulo: 'Compromiso y acciones', vista: 'compdia',
     txt: 'Monto y # de créditos que se compromete a colocar. Se revisan las acciones abiertas (las que no se cerraron pasan solas a la semana siguiente) y se agregan las nuevas con responsable, fecha e indicador.' },
-  { n: 5, color: 'lima', quien: 'Gerencia', titulo: 'Cierre y validación', vista: 'cumplimiento',
+  { n: 5, color: 'lima', quien: 'Gerencia', titulo: 'Cierre y validación', vista: 'numeros',
     txt: 'Resumen de compromisos y foco de la semana. La Gerencia valida cada ficha (✓) y, al terminar la semana, la cierra para que quede como registro.' },
 ];
 
