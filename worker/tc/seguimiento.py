@@ -165,7 +165,8 @@ def pendientes(pend: pd.DataFrame | None, pr: pd.DataFrame, hoy: date) -> list[d
     p["nit"] = p.Cedula_Promotor.map(_nit)
     p["equipo"] = _equipo(p, pr)
     num = lambda c: pd.to_numeric(p[c], errors="coerce").replace(0, np.nan)  # noqa: E731
-    p["monto"] = num("Monto_Aprobado").fillna(num("Monto_Solicitado")).fillna(0).round(2)
+    # Monto solicitado: en Genesis el "aprobado" suele ser el disponible del motor y el desembolso es lo solicitado
+    p["monto"] = num("Monto_Solicitado").fillna(num("Monto_Aprobado")).fillna(0).round(2)
     out = []
     for f in p.itertuples():
         est = cat.norm_texto(f.Estado)
@@ -193,8 +194,9 @@ def preparar(bitacora: pd.DataFrame, motor: pd.DataFrame, promotores: pd.DataFra
     b["equipo"] = _equipo(b, pr)
     b["g"] = b.apply(lambda f: grupo(f, hoy), axis=1)
     num = lambda c: pd.to_numeric(b[c], errors="coerce").replace(0, np.nan)  # 0 = sin dato
-    b["monto"] = np.where(b.g == "form", num("Monto_Colocado").fillna(num("Monto_Aprobado")),
-                          np.where(b.g.isin(["apr", "motor"]), num("Monto_Aprobado").fillna(num("Monto_Solicitado")),
+    # Aprobados: monto solicitado (el "aprobado" de Genesis suele ser el disponible del motor, no el crédito)
+    b["monto"] = np.where(b.g == "form", num("Monto_Colocado").fillna(num("Monto_Solicitado")),
+                          np.where(b.g.isin(["apr", "motor"]), num("Monto_Solicitado").fillna(num("Monto_Aprobado")),
                                    num("Monto_Solicitado"))).astype(float)
     b["monto"] = b.monto.fillna(0).round(2)
     cs = causas(motor, hoy)
