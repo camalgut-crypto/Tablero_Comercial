@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2026121604">
+  <link rel="stylesheet" href="styles.css?v=2026121607">
 </head>
 <body>
   <!-- ============ Ingreso ============ -->
@@ -25,27 +25,31 @@
       <form id="flog">
         <h2>Ingresar</h2>
         <p class="muted small">Si ya usa App No Formalizado, es el mismo usuario y la misma contraseña.</p>
-        <label for="lu">Usuario</label><input id="lu" autocomplete="username" required>
+        <label for="lu">Usuario <span class="muted">(ej. Gerente comercial)</span></label><input id="lu" autocomplete="username" required>
         <label for="lp">Contraseña</label><input id="lp" type="password" autocomplete="current-password" required>
+        <label class="ver-clave"><input type="checkbox" data-ver="lp"> Mostrar contraseña</label>
         <p id="lmsg" class="small error-txt"></p>
         <button class="btn ancho">Entrar</button>
+        <p class="small centro"><a href="#" id="olvide">¿Olvidó su contraseña?</a></p>
         <p class="small centro">¿No tiene usuario? <a href="#" id="irRegistro">Regístrese aquí</a></p>
       </form>
       <form id="freg" hidden>
         <h2>Registrarse</h2>
         <p class="muted small">Su acceso queda pendiente hasta que el administrador lo apruebe.</p>
         <label for="rn">Nombre completo</label><input id="rn" required>
-        <label for="ru">Usuario (ej. nombre.apellido)</label><input id="ru" autocomplete="username" required pattern="[A-Za-z0-9._\-]+">
+        <label for="ru">Usuario (ej. nombre.apellido)</label><input id="ru" autocomplete="username" required>
         <label for="rp">Contraseña (mínimo 8)</label><input id="rp" type="password" autocomplete="new-password" required minlength="8">
+        <label class="ver-clave"><input type="checkbox" data-ver="rp"> Mostrar contraseña</label>
         <p id="rmsg" class="small error-txt"></p>
         <button class="btn ancho">Enviar solicitud</button>
         <p class="small centro"><a href="#" id="irLogin">Volver a ingresar</a></p>
       </form>
       <form id="fclave" hidden>
         <h2>Cambie su contraseña</h2>
-        <p class="muted small">Elija una contraseña propia de al menos 8 caracteres.</p>
+        <p class="muted small">Es su primer ingreso o le restablecieron la contraseña: elija una propia de al menos 8 caracteres (que no sea 123456789).</p>
         <label for="cn1">Nueva contraseña</label><input id="cn1" type="password" autocomplete="new-password" required>
         <label for="cn2">Repita la nueva contraseña</label><input id="cn2" type="password" autocomplete="new-password" required>
+        <label class="ver-clave"><input type="checkbox" data-ver="cn1 cn2"> Mostrar contraseña</label>
         <p id="cmsg" class="small error-txt"></p>
         <button class="btn ancho">Guardar y entrar</button>
       </form>
@@ -94,6 +98,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.3/dist/umd/supabase.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="config.js?v=2026121203"></script>
-  <script src="app.js?v=2026121605"></script>
+  <script src="app.js?v=2026121607"></script>
 </body>
 </html>

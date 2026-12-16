@@ -22,7 +22,12 @@ const TOTAL = 'Total Nicaragua', CDN = 'CDN', CORP = 'Corporativo', SIN = 'Sin a
 const TARJETAS = ['Zona 1', 'Zona 2', 'Call Center', 'PYMES', 'Convenio', 'Automotores'];
 const NOMBRE = { 'Call Center': 'Telemercadeo' };
 const nom = (eq) => NOMBRE[eq] || eq;
-const ROLES = { admin: 'Administrador', gerencia: 'Gerencia', editor: 'Editor', lectura: 'Lectura', sistema: 'Sistema' };
+const ROLES = { admin: 'Administrador', gerencia: 'Gerencia', editor: 'Editor', pais: 'Gerente país', lectura: 'Lectura', sistema: 'Sistema' };
+// Gerente país: solo estas pestañas, sin editar
+const VISTAS_PAIS = ['marcador', 'cumplimiento', 'seguimiento'];
+// Usuario: se puede escribir como "Gerente comercial"; se guarda como gerente.comercial
+const claveUsuario = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9._-]/g, '');
+const CLAVE_TEMPORAL = '123456789';
 const UMBRAL = 6; // puntos por debajo de lo esperado para pasar de amarillo a rojo
 
 // Mismo criterio que worker/tc/catalogo.py (para leer el Excel de PPTO)
@@ -63,6 +68,7 @@ const errMsg = (e) => (e?.message || String(e)).replace(/^.*?ERROR:\s*/, '');
 const S = { perfil: null, misEquipos: [], D: null, M: null, vista: 'agenda', ficha: 'Total Nicaragua', medio: '', modo: 'mes', semSel: null, ord: {}, medMet: 'formalizados', detAbierto: false, abiertos: new Set() };
 const esAdmin = () => S.perfil?.rol === 'admin';
 const esGerencia = () => ['admin', 'gerencia'].includes(S.perfil?.rol);
+const esPais = () => S.perfil?.rol === 'pais';
 const puedeEditar = (eq) => esGerencia() || (S.perfil?.rol === 'editor' && S.misEquipos.includes(eq));
 const zonaDe = (eq) => {
   for (const [z, cs] of Object.entries(ZONAS)) if (cs.includes(eq)) return z;
@@ -93,6 +99,7 @@ async function entrar() {
   S.misEquipos = (await sb.from('tc_perfil_equipos').select('equipo').eq('perfil_id', p.id)).data?.map((r) => r.equipo) || [];
   $('login').hidden = true; $('app').hidden = false;
   $('yoNombre').textContent = p.nombre; $('yoRol').textContent = ROLES[p.rol];
+  if (esPais()) S.vista = 'marcador';
   armarTabs();
   await cargar();
   suscribir();
@@ -101,14 +108,14 @@ async function entrar() {
 $('flog').addEventListener('submit', async (e) => {
   e.preventDefault(); $('lmsg').textContent = '';
   try {
-    ok(await sb.auth.signInWithPassword({ email: $('lu').value.trim().toLowerCase() + CFG.DOMINIO, password: $('lp').value }));
+    ok(await sb.auth.signInWithPassword({ email: claveUsuario($('lu').value) + CFG.DOMINIO, password: $('lp').value }));
     await entrar();
   } catch (err) { $('lmsg').textContent = /invalid/i.test(errMsg(err)) ? 'Usuario o contraseña incorrectos.' : errMsg(err); }
 });
 $('freg').addEventListener('submit', async (e) => {
   e.preventDefault(); $('rmsg').textContent = '';
   try {
-    ok(await sb.rpc('tc_registrarse', { p_usuario: $('ru').value.trim().toLowerCase(), p_nombre: $('rn').value.trim(), p_password: $('rp').value }));
+    ok(await sb.rpc('tc_registrarse', { p_usuario: claveUsuario($('ru').value), p_nombre: $('rn').value.trim(), p_password: $('rp').value }));
     mostrarForma('pendiente');
   } catch (err) { $('rmsg').textContent = errMsg(err); }
 });
@@ -116,9 +123,22 @@ $('fclave').addEventListener('submit', async (e) => {
   e.preventDefault(); $('cmsg').textContent = '';
   if ($('cn1').value.length < 8) return ($('cmsg').textContent = 'Mínimo 8 caracteres.');
   if ($('cn1').value !== $('cn2').value) return ($('cmsg').textContent = 'Las contraseñas no coinciden.');
+  if ($('cn1').value === CLAVE_TEMPORAL) return ($('cmsg').textContent = 'Elija una contraseña distinta de la temporal.');
   try { ok(await sb.auth.updateUser({ password: $('cn1').value })); ok(await sb.rpc('tc_clave_cambiada')); await entrar(); } catch (err) { $('cmsg').textContent = errMsg(err); }
 });
 $('irRegistro').onclick = (e) => { e.preventDefault(); mostrarForma('freg'); };
+// Mostrar u ocultar lo que se escribió en la contraseña
+document.querySelectorAll('[data-ver]').forEach((c) => (c.onchange = () => { for (const id of c.dataset.ver.split(' ')) $(id).type = c.checked ? 'text' : 'password'; }));
+// ¿Olvidó su contraseña?: deja el aviso; el administrador o la gerencia la restablecen a la temporal
+$('olvide').onclick = async (e) => {
+  e.preventDefault();
+  const u = claveUsuario($('lu').value);
+  if (!u) { $('lmsg').textContent = 'Escriba su usuario arriba y vuelva a tocar "¿Olvidó su contraseña?".'; $('lu').focus(); return; }
+  try {
+    ok(await sb.rpc('tc_pedir_clave', { p_usuario: u }));
+    $('lmsg').textContent = `Listo: se avisó al administrador. Cuando la restablezca podrá entrar con la contraseña temporal ${CLAVE_TEMPORAL} y elegir una nueva.`;
+  } catch (err) { $('lmsg').textContent = errMsg(err); }
+};
 $('irLogin').onclick = (e) => { e.preventDefault(); mostrarForma('flog'); };
 const salir = async () => { await sb.auth.signOut(); location.reload(); };
 $('btnSalir').onclick = salir; $('btnSalirPend').onclick = salir;
@@ -130,9 +150,9 @@ $('btnTema').onclick = () => aplicarTema(document.documentElement.dataset.tema =
 const TABS = [['agenda', 'Agenda'], ['marcador', 'Marcador'], ['ficha', 'Fichas'], ['hallazgos', 'Hallazgos'], ['compdia', 'Compromiso'],
   ['seguimiento', 'Seguimiento'], ['numeros', 'Equipo'], ['cumplimiento', 'Cumplimiento']];
 function armarTabs() {
-  const tabs = [...TABS];
+  const tabs = esPais() ? TABS.filter(([k]) => VISTAS_PAIS.includes(k)) : [...TABS];
   if (esGerencia()) tabs.push(['auditoria', 'Auditoría']);
-  if (esAdmin()) tabs.push(['config', 'Configuración'], ['usuarios', 'Usuarios']);
+  if (esGerencia()) tabs.push(['config', 'Configuración'], ['usuarios', 'Usuarios']);
   $('tabs').innerHTML = tabs.map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('');
   $('tabs').onclick = (e) => { const v = e.target.dataset.v; if (v) { S.vista = v; pintar(); } };
 }
@@ -344,6 +364,7 @@ const etqVenc = (v) => (v ? `<span class="etq ${v === 'vencida' ? 'bad' : 'warn'
 
 // ------------------------------------------------------------------ pintar
 function pintar() {
+  if (esPais() && !VISTAS_PAIS.includes(S.vista)) S.vista = 'marcador';
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === S.vista);
   // las vistas ocultas se vacían: así nunca hay dos formularios con el mismo id en la página
   for (const [v, id] of [['marcador', 'vMarcador'], ['agenda', 'vAgenda'], ['ficha', 'vFicha'], ['hallazgos', 'vHallazgos'], ['compdia', 'vCompdia'], ['numeros', 'vNumeros'], ['cumplimiento', 'vCumplimiento'], ['seguimiento', 'vSeguimiento'], ['auditoria', 'vAuditoria'], ['config', 'vConfig'], ['usuarios', 'vUsuarios']]) {
@@ -674,7 +695,7 @@ function pintarAgenda() {
 // Barra para volver a la agenda desde cualquier pestaña (y en qué paso de la reunión va)
 function barraAgenda() {
   const el = $('volverAgenda');
-  el.hidden = S.vista === 'agenda';
+  el.hidden = S.vista === 'agenda' || esPais();
   if (el.hidden) { el.innerHTML = ''; return; }
   const p = PASOS.find((x) => x.vista === S.vista), sig = p && PASOS.find((x) => x.n === p.n + 1);
   const nombreTab = Object.fromEntries(TABS.map(([k, t]) => [k, t]));
@@ -2344,19 +2365,103 @@ async function leerPpto(e) {
 }
 
 // ------------------------------------------------------------------ usuarios (administrador)
+// Tipos de perfil: cada uno es un rol más los equipos asignados; u = usuario sugerido (el nombre del perfil)
+const TIPOS_PERFIL = {
+  gerente_comercial: { t: 'Gerente comercial', rol: 'gerencia', u: () => 'Gerente comercial', d: 'Ve y edita todo, valida compromisos y fichas, y entra a Usuarios, Auditoría y Configuración.' },
+  canal: { t: 'Líder de canal', rol: 'editor', eqs: () => CANALES, u: (e) => `Lider ${e}`, d: 'Edita los compromisos (semanal y del día), hallazgos y acciones de su canal.' },
+  zona: { t: 'Jefe de zona CDN', rol: 'editor', eqs: () => Object.keys(ZONAS), u: (e) => `Jefe ${e}`, d: 'Edita los compromisos, hallazgos y acciones de su zona y los compromisos del día de los CDN de la zona.' },
+  sucursal: { t: 'Gerente de sucursal', rol: 'lectura', eqs: () => CDNS, u: (e) => `Gerente ${e}`, d: 'Ve todo el tablero (su sucursal por omisión). No edita.' },
+  pais: { t: 'Gerente país', rol: 'pais', u: () => 'Gerente pais', d: 'Solo ve Marcador, Seguimiento y Cumplimiento. No edita.' },
+  lectura: { t: 'Solo lectura', rol: 'lectura', d: 'Ve todas las pestañas sin editar.' },
+  admin: { t: 'Administrador', rol: 'admin', soloAdmin: true, d: 'Todo, incluso administrar a la gerencia.' },
+};
+function perfilDe(rol, mis) {
+  if (rol === 'gerencia') return 'Gerente comercial';
+  if (rol === 'pais') return 'Gerente país';
+  if (rol === 'admin') return 'Administrador';
+  if (rol === 'lectura') return mis.length ? mis.map((e) => (CDNS.includes(e) ? `Gerente de sucursal · ${e}` : e)).join(' · ') + ' (solo ve)' : 'Solo lectura';
+  if (rol !== 'editor') return ROLES[rol] || rol;
+  const t = [];
+  for (const e of mis) t.push(CANALES.includes(e) ? `Líder de canal · ${e}` : e in ZONAS ? `Jefe de ${e}` : CDNS.includes(e) ? `Editor · ${e}` : e);
+  return t.join(' · ') || 'Editor sin equipo';
+}
+const sugerirUsuario = (n) => {
+  const p = String(n).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z\s]/g, '').split(/\s+/).filter(Boolean);
+  return p.length < 2 ? p[0] || '' : `${p[0]}.${p[p.length >= 4 ? 2 : 1]}`;
+};
+
 async function pintarUsuarios() {
   const perfiles = ok(await sb.from('tc_perfiles').select('*').order('estado').order('nombre'));
   const pe = ok(await sb.from('tc_perfil_equipos').select('*'));
   const eqs = ['Zona 1', 'Zona 2', ...CDNS, CORP, ...CANALES];
-  $('vUsuarios').innerHTML = `<div class="caja"><h3>Usuarios</h3><p class="small muted">Apruebe a las personas pendientes, asigne su rol y, a los editores, los equipos cuya ficha pueden editar.
-    La jefa de zona edita su zona y los compromisos diarios de sus CDN.</p><div class="tabla-wrap"><table class="t resp"><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Equipos que edita</th><th></th></tr></thead><tbody>
-    ${perfiles.filter((p) => p.rol !== 'sistema').map((p) => { const mis = pe.filter((x) => x.perfil_id === p.id).map((x) => x.equipo); return `<tr data-id="${p.id}">
-      <td data-et="Nombre">${esc(p.nombre)}</td><td data-et="Usuario">${esc(p.usuario)}</td>
-      <td data-et="Rol"><select class="uRol">${Object.entries(ROLES).filter(([k]) => k !== 'sistema').map(([k, t]) => `<option value="${k}" ${k === p.rol ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
-      <td data-et="Estado"><select class="uEst">${['pendiente', 'activo', 'inactivo'].map((k) => `<option ${k === p.estado ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
-      <td data-et="Equipos"><details><summary class="small">${mis.length ? esc(mis.join(', ')) : 'ninguno'}</summary>${eqs.map((e) => `<label class="small" style="display:block"><input type="checkbox" class="uEq" value="${esc(e)}" ${mis.includes(e) ? 'checked' : ''} style="width:auto"> ${esc(e)}</label>`).join('')}</details></td>
-      <td><button class="btn mini uGuardar">Guardar</button></td></tr>`; }).join('')}</tbody></table></div></div>`;
-  $('vUsuarios').querySelectorAll('.uGuardar').forEach((b) => (b.onclick = async () => {
+  const tipos = Object.entries(TIPOS_PERFIL).filter(([, x]) => !x.soloAdmin || esAdmin());
+  const U = S.usu ||= { tipo: 'canal', eq: '' };
+  if (!TIPOS_PERFIL[U.tipo] || (TIPOS_PERFIL[U.tipo].soloAdmin && !esAdmin())) U.tipo = 'canal';
+  const T = TIPOS_PERFIL[U.tipo], opcEq = T.eqs ? T.eqs() : [];
+  if (opcEq.length && !opcEq.includes(U.eq)) U.eq = opcEq[0];
+  const sug = T.u ? T.u(U.eq) : '';
+  if (!U.usuTocado) U.usu = sug || sugerirUsuario(U.nom || '');
+  if (!U.nomTocado) U.nom = sug;
+  const activos = perfiles.filter((p) => p.estado === 'activo');
+  const misDe = (id) => pe.filter((x) => x.perfil_id === id).map((x) => x.equipo);
+  const intocable = (p) => p.rol === 'admin' && !esAdmin();   // la gerencia no administra administradores
+  // cobertura: qué perfiles de la estructura ya tienen usuario activo
+  const tiene = (rol, eq) => activos.some((p) => p.rol === rol && (!eq || misDe(p.id).includes(eq)));
+  const cob = [['gerente_comercial', '', 'Gerente comercial', tiene('gerencia')], ...CANALES.map((e) => ['canal', e, e, tiene('editor', e)]),
+    ...Object.keys(ZONAS).map((z) => ['zona', z, `CDN ${z}`, tiene('editor', z)]), ...CDNS.map((e) => ['sucursal', e, e, tiene('lectura', e)]), ['pais', '', 'Gerente país', tiene('pais')]];
+  const grupoCob = (tit, f) => `<div class="cob-g"><span class="et">${tit}</span>${cob.filter(f).map(([k, e, t, si]) => `<button type="button" class="cob ${si ? 'si' : ''}" data-cob="${k}|${esc(e)}" title="${si ? 'Ya tiene usuario activo' : 'Falta: toque para crearlo'}">${si ? '✓' : '+'} ${esc(t)}</button>`).join('')}</div>`;
+  const piden = perfiles.filter((p) => p.pide_clave && p.estado === 'activo' && !intocable(p));
+  $('vUsuarios').innerHTML = `${piden.length ? `<div class="aviso-dia"><b>Pidieron restablecer su contraseña:</b> ${piden.map((p) => `${esc(p.nombre)} (${esc(p.usuario)}) <button type="button" class="btn mini" data-reset="${p.id}" data-nom="${esc(p.nombre)}">Restablecer a ${CLAVE_TEMPORAL}</button>`).join(' · ')}</div>` : ''}
+  <div class="caja"><h3>Perfiles de la estructura comercial</h3>
+    <p class="small muted">✓ ya tiene un usuario activo · + falta (toque para llenar el formulario).</p>
+    ${grupoCob('Gerencia', ([k]) => k === 'gerente_comercial' || k === 'pais')}${grupoCob('Canales', ([k]) => k === 'canal')}
+    ${grupoCob('CDN por zona', ([k]) => k === 'zona')}${grupoCob('Gerentes de sucursal', ([k]) => k === 'sucursal')}</div>
+  <div class="caja" id="uNuevo"><h3>Crear usuario</h3>
+    <form id="fUsu" class="form-usu" autocomplete="off">
+      <label>Tipo de perfil<select id="nuTipo">${tipos.map(([k, x]) => `<option value="${k}" ${k === U.tipo ? 'selected' : ''}>${x.t}</option>`).join('')}</select></label>
+      ${opcEq.length ? `<label>${U.tipo === 'canal' ? 'Canal' : U.tipo === 'zona' ? 'Zona' : 'Sucursal'}<select id="nuEq">${opcEq.map((e) => `<option ${e === U.eq ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></label>` : ''}
+      <label>Usuario<input id="nuUsu" required value="${esc(U.usu || '')}"></label>
+      <label>Nombre que se muestra<input id="nuNom" required minlength="3" value="${esc(U.nom || '')}" placeholder="cargo o nombre de la persona"></label>
+      <label>Contraseña temporal<input id="nuPas" type="text" required minlength="8" value="${CLAVE_TEMPORAL}"></label>
+      <button class="btn" type="submit">Crear usuario</button>
+    </form>
+    <p class="small muted">${esc(T.d)} La persona entra escribiendo el usuario tal cual (por ejemplo "${esc(sug || 'Gerente comercial')}") y la contraseña ${CLAVE_TEMPORAL}; en el primer ingreso el sistema le pide elegir una propia.</p></div>
+  <div class="caja"><h3>Usuarios</h3><p class="small muted">Apruebe a las personas pendientes, cambie el perfil o los equipos, desactívelas o restablezca su contraseña a ${CLAVE_TEMPORAL} (al entrar se le pide cambiarla).${esAdmin() ? '' : ' Los administradores solo los edita el administrador.'}</p>
+    <div class="tabla-wrap"><table class="t resp"><thead><tr><th>Nombre</th><th>Usuario</th><th>Perfil</th><th>Rol</th><th>Estado</th><th>Equipos</th><th></th></tr></thead><tbody>
+    ${perfiles.filter((p) => p.rol !== 'sistema').map((p) => { const mis = misDe(p.id), no = intocable(p) ? 'disabled' : ''; return `<tr data-id="${p.id}">
+      <td data-et="Nombre">${esc(p.nombre)}${p.pide_clave ? ' <span class="etq warn">pidió contraseña</span>' : ''}${p.cambiar_clave ? ' <span class="etq">clave temporal</span>' : ''}</td>
+      <td data-et="Usuario">${esc(p.usuario)}</td><td data-et="Perfil" class="small">${esc(perfilDe(p.rol, mis))}</td>
+      <td data-et="Rol"><select class="uRol" ${no}>${Object.entries(ROLES).filter(([k]) => k !== 'sistema' && (k !== 'admin' || esAdmin() || p.rol === 'admin')).map(([k, t]) => `<option value="${k}" ${k === p.rol ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
+      <td data-et="Estado"><select class="uEst" ${no}>${['pendiente', 'activo', 'inactivo'].map((k) => `<option ${k === p.estado ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
+      <td data-et="Equipos"><details><summary class="small">${mis.length ? esc(mis.join(', ')) : 'ninguno'}</summary>${eqs.map((e) => `<label class="small" style="display:block"><input type="checkbox" class="uEq" value="${esc(e)}" ${mis.includes(e) ? 'checked' : ''} ${no} style="width:auto"> ${esc(e)}</label>`).join('')}</details></td>
+      <td class="nowrap">${no ? '<span class="muted small">solo el administrador</span>' : `<button class="btn mini uGuardar">Guardar</button> <button type="button" class="btn lin mini" data-reset="${p.id}" data-nom="${esc(p.nombre)}" title="Deja la contraseña en ${CLAVE_TEMPORAL} y le pide cambiarla al entrar">Restablecer contraseña</button>`}</td></tr>`; }).join('')}</tbody></table></div></div>`;
+  const V = $('vUsuarios'), guardarForm = () => { U.nom = $('nuNom').value; U.usu = $('nuUsu').value; };
+  $('nuTipo').onchange = (e) => { guardarForm(); U.tipo = e.target.value; U.eq = ''; U.usuTocado = U.nomTocado = false; pintarUsuarios(); };
+  if ($('nuEq')) $('nuEq').onchange = (e) => { guardarForm(); U.eq = e.target.value; U.usuTocado = U.nomTocado = false; pintarUsuarios(); };
+  $('nuNom').oninput = (e) => { U.nomTocado = true; if (!U.usuTocado && !T.u) $('nuUsu').value = sugerirUsuario(e.target.value); };
+  $('nuUsu').oninput = () => { U.usuTocado = true; };
+  V.querySelectorAll('[data-cob]').forEach((b) => (b.onclick = () => {
+    if (b.classList.contains('si')) return;
+    const [k, e] = b.dataset.cob.split('|'); U.tipo = k; U.eq = e; U.usuTocado = U.nomTocado = false;
+    pintarUsuarios().then(() => $('uNuevo').scrollIntoView({ behavior: 'smooth' }));
+  }));
+  $('fUsu').onsubmit = async (e) => {
+    e.preventDefault();
+    const x = TIPOS_PERFIL[U.tipo], escrito = $('nuUsu').value.trim(), usuario = claveUsuario(escrito);
+    if (!usuario) return toast('Escriba el usuario');
+    try {
+      ok(await sb.rpc('tc_crear_usuario', { p_usuario: usuario, p_nombre: $('nuNom').value.trim(), p_rol: x.rol, p_password: $('nuPas').value,
+        p_equipos: x.eqs ? [$('nuEq').value] : [] }));
+      toast(`Usuario creado. Entra con "${escrito}" y la contraseña ${$('nuPas').value}`, 6000);
+      S.usu = { tipo: U.tipo, eq: '' }; pintarUsuarios();
+    } catch (err) { toast('Error: ' + errMsg(err), 6000); }
+  };
+  V.querySelectorAll('[data-reset]').forEach((b) => (b.onclick = async () => {
+    if (!confirm(`¿Restablecer la contraseña de ${b.dataset.nom} a ${CLAVE_TEMPORAL}? Al entrar se le pedirá cambiarla.`)) return;
+    try { ok(await sb.rpc('tc_restablecer_clave', { p_id: b.dataset.reset, p_password: CLAVE_TEMPORAL })); toast(`Contraseña restablecida a ${CLAVE_TEMPORAL}`, 5000); pintarUsuarios(); }
+    catch (err) { toast('Error: ' + errMsg(err), 6000); }
+  }));
+  V.querySelectorAll('.uGuardar').forEach((b) => (b.onclick = async () => {
     const tr = b.closest('tr');
     try {
       ok(await sb.rpc('tc_editar_usuario', { p_id: tr.dataset.id, p_rol: tr.querySelector('.uRol').value, p_estado: tr.querySelector('.uEst').value,

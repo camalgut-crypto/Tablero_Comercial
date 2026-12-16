@@ -44,13 +44,17 @@ Cada CDN, zona y canal es un **equipo** con su propia ficha.
 | Rol | Puede |
 |---|---|
 | **Administrador** | Todo: cargar el reporte, aprobar usuarios, asignar roles y equipos, cerrar semanas, configurar feriados. |
-| **Gerencia** | Ver todo, validar compromisos, editar cualquier ficha, ver la auditoría. |
-| **Editor (líder)** | Ver todo y editar solo la ficha de los equipos que tiene asignados: gerentes de CDN, jefas de zona, líderes de canal. |
-| **Lectura** | Solo ver. |
+| **Gerencia** (gerente comercial) | Ver todo, validar compromisos, editar cualquier ficha, y entrar a Usuarios, Auditoría y Configuración. No puede crear, editar ni restablecer administradores. |
+| **Editor (líder)** | Ver todo y editar (sobre todo compromisos y hallazgos) solo de los equipos que tiene asignados: jefes de zona CDN y líderes de canal. |
+| **Gerente país** | Solo ver Marcador, Cumplimiento y Seguimiento. No edita. |
+| **Lectura** | Solo ver. Los gerentes de sucursal son de lectura, con su CDN asignado para verlo por omisión. |
 
 Reglas:
 
 - Una persona nueva se registra y queda **pendiente** hasta que el administrador la aprueba.
+- El administrador también crea usuarios desde la pestaña Usuarios, por tipo de perfil: gerente comercial (Gerencia), líder de canal (Automotores, Call Center, Convenio, PYMES), jefe de zona CDN (Zona 1 y Zona 2), gerente de sucursal (un CDN cada uno, solo ve), gerente país (solo ve) y solo lectura. La pestaña muestra qué perfiles de la estructura ya tienen usuario activo y cuáles faltan. El usuario es el nombre del perfil (por ejemplo "Gerente comercial", "Lider Automotores", "Jefe Zona 1", "Gerente Masaya", "Gerente pais"); se escribe con espacios y mayúsculas y se guarda como gerente.comercial. Contraseña temporal: 123456789; en el primer ingreso el sistema pide cambiarla (no se acepta la temporal) y se puede mostrar lo escrito.
+- **¿Olvidó su contraseña?** La persona escribe su usuario y toca el enlace: queda el aviso en Usuarios y el administrador o la gerente comercial la restablecen a 123456789 con un clic; al entrar se le pide una nueva. No se restablece sola, porque entonces cualquiera que conozca un usuario podría quedarse con esa cuenta.
+- Todos los perfiles pueden copiar los resúmenes para WhatsApp de las pestañas que ven.
 - La jefa de zona puede editar su zona y los compromisos diarios de sus CDN.
 - Una semana **cerrada** solo la puede modificar el administrador.
 - Si alguien cambia una ficha ya validada, la validación se quita automáticamente.
