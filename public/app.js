@@ -350,6 +350,7 @@ function pintar() {
     $(id).hidden = S.vista !== v;
     if (S.vista !== v) $(id).innerHTML = '';
   }
+  barraAgenda();
   $('vPend').hidden = !(S.vista in EN_CONSTRUCCION);
   if (S.vista in EN_CONSTRUCCION) return pintarPendiente(S.vista);
   if (!S.M) return;
@@ -668,6 +669,22 @@ function pintarAgenda() {
   </div>`;
   $('vAgenda').querySelectorAll('[data-ir]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.vista = el.dataset.ir; pintar(); window.scrollTo(0, 0); }));
   $('vAgenda').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar(); }));
+}
+
+// Barra para volver a la agenda desde cualquier pestaña (y en qué paso de la reunión va)
+function barraAgenda() {
+  const el = $('volverAgenda');
+  el.hidden = S.vista === 'agenda';
+  if (el.hidden) { el.innerHTML = ''; return; }
+  const p = PASOS.find((x) => x.vista === S.vista), sig = p && PASOS.find((x) => x.n === p.n + 1);
+  const nombreTab = Object.fromEntries(TABS.map(([k, t]) => [k, t]));
+  el.innerHTML = `<button type="button" class="btn lin mini" data-volver="1">← Volver a la agenda</button>
+    ${p ? `<span class="small muted">Paso <b>${p.n}</b> de ${PASOS.length} · ${esc(p.titulo)}</span>` : ''}
+    ${sig ? `<button type="button" class="btn lin mini der" data-sig="${sig.vista}">Paso ${sig.n}: ${esc(nombreTab[sig.vista])} →</button>` : ''}`;
+  const ir = (v) => { S.vista = v; pintar(); window.scrollTo(0, 0); };
+  const v = el.querySelector('[data-volver]'); if (v) v.onclick = () => ir('agenda');
+  const b = el.querySelector('[data-sig]');
+  if (b) b.onclick = () => ir(b.dataset.sig);
 }
 
 // Pestañas que se construirán después

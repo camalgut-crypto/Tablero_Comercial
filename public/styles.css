@@ -459,3 +459,6 @@ ul.como-lee { margin: 0; padding-left: 0; list-style: none; display: flex; flex-
 .seg-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .tabla-wrap.corta { max-height: 420px; }
 .vh-av { display: flex; flex-direction: column; } .vh-av details.como { margin: auto 0 0; padding-top: 10px; }
+/* barra para volver a la agenda */
+.volver-agenda { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.volver-agenda .der { margin-left: auto; }
