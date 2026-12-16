@@ -261,7 +261,7 @@ El compromiso de la semana es la suma del compromiso del día. "Real de lo compr
 
 Cómo cerró un día (por omisión, el último con datos): colocado contra la meta del día y contra el compromiso por equipo, asesores que colocaron (contra el HC), de dónde salía el compromiso, quién colocó y quién no (asesores con meta, sin salida) y acciones vencidas sin cerrar. Resumen copiable para WhatsApp.
 
-**En vivo (intradía).** El Excel y la página de referencia tenían una sola carga al día. Esta pestaña lee además la bitácora de Genesis y el motor cada 30 minutos (7:00 a 19:00, lunes a sábado; `worker/seguimiento.py`, tarea "Tablero Comercial - Seguimiento del día", tabla `tc_seguimiento`). Por omisión abre el día de hoy.
+**En vivo (intradía).** El Excel y la página de referencia tenían una sola carga al día. Esta pestaña lee además la bitácora de Genesis y el motor cada 30 minutos (7:00 a 19:00, lunes a sábado; `worker/seguimiento.py`, tarea "Tablero Comercial - Seguimiento del dia", tabla `tc_seguimiento`). Por omisión abre el día de hoy.
 
 - Grupos del día: formalizado hoy (fecha de formalización hoy), aprobado sin formalizar, aprobado por motor (le falta análisis), pre análisis, en análisis, TUD y rechazado.
 - Proyección de cierre = formalizado + aprobado sin formalizar × % que se formaliza el mismo día (monto, últimos 20 días hábiles). Máximo = formalizado + todo lo aprobado, incluido lo aprobado por motor. Se compara con la meta del día y con el compromiso.

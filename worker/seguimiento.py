@@ -1,7 +1,7 @@
 """Seguimiento del día (intradía): bitácora + motor de hoy -> Supabase (tabla tc_seguimiento).
 
 Uso:  python worker/seguimiento.py [AAAA-MM-DD]
-Lo corre la tarea "Tablero Comercial - Seguimiento del día" cada 30 minutos de 7:00 a 19:00, lunes a sábado.
+Lo corre la tarea "Tablero Comercial - Seguimiento del dia" cada 30 minutos de 7:00 a 19:00, lunes a sábado.
 """
 import logging
 import sys
