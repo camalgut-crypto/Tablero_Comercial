@@ -1809,38 +1809,56 @@ function cajaVivo(f, eqSel) {
   const meta = (e) => M.U[e]?.dias[f]?.meta || 0;
   const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
   const proy = (o) => o.form + o.apr * pct, maxi = (o) => o.form + o.apr + o.motor;
+  const nomSel = eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel);
+  // barra de avance: formalizado (sólido), proyección (claro) y máximo (marca), contra la meta del día
+  const avance = (o, md, grande) => {
+    if (!md) return '<span class="muted small">sin meta</span>';
+    const tope = Math.max(md, maxi(o)) * (grande ? 1.04 : 1), w = (v) => Math.min(100, (v / tope) * 100).toFixed(1);
+    return `<div class="av${grande ? ' grande' : ''}" title="Formalizado ${fC(o.form)} · proyección ${fC(proy(o))} · máximo ${fC(maxi(o))} · meta ${fC(md)}">
+      <i class="av-p" style="width:${w(proy(o))}%"></i><i class="av-f" style="width:${w(o.form)}%"></i>
+      <b class="av-m" style="left:${w(md)}%"></b>${maxi(o) > proy(o) ? `<b class="av-x" style="left:${w(maxi(o))}%"></b>` : ''}</div>`;
+  };
+  const conComp = hojas(TOTAL).some((h) => cdDe(f, h)?.monto != null);
   const orden = [['Canales'], ...CANALES, ['Centros de negocio · Zona 1'], ...ZONAS['Zona 1'], 'Zona 1', ['Centros de negocio · Zona 2'], ...ZONAS['Zona 2'], 'Zona 2',
     ['Corporativo y consolidados'], CORP, CDN, TOTAL];
+  const nCol = conComp ? 10 : 9;
   const tabla = orden.map((it) => {
-    if (Array.isArray(it)) return `<tr class="zona"><td colspan="11">${esc(it[0])}</td></tr>`;
+    if (Array.isArray(it)) return `<tr class="zona"><td colspan="${nCol}">${esc(it[0])}</td></tr>`;
     const o = sumaVivo(filas, it), md = meta(it), s = sumaDia(f, it), hoja = esHoja(it);
-    return `<tr class="${it === TOTAL ? 'tot' : hoja ? '' : 'sub'}"><td data-et="Grupo"><a href="#" data-seq="${esc(it)}">${esc(it in ZONAS ? 'Total ' + it : lbl(it))}</a></td>
-      <td class="num" data-et="Formalizado"><b>${fC(o.form)}</b></td>
-      <td class="num" data-et="Créditos">${fN(o.formN)}</td>
+    return `<tr class="${it === TOTAL ? 'tot' : hoja ? '' : 'sub'}${it === eqSel ? ' sel' : ''}"><td data-et="Grupo"><a href="#" data-seq="${esc(it)}">${esc(it in ZONAS ? 'Total ' + it : lbl(it))}</a></td>
+      <td class="num" data-et="Formalizado"><b>${fC(o.form)}</b> <span class="muted small">· ${fN(o.formN)}</span></td>
       <td class="num" data-et="Meta del día">${md ? fC(md) : '—'}</td>
-      <td class="num c" data-et="Compromiso">${s.n ? fC(s.monto) : '<span class="muted">—</span>'}</td>
-      <td class="num" data-et="Proyección de cierre"><b>${fC(proy(o))}</b><div class="small muted">máx ${fC(maxi(o))}</div></td>
-      <td class="num" data-et="Proyección vs meta">${md ? sem(proy(o) / md, 1) : '—'}</td>
-      <td class="num" data-et="Aprobado sin formalizar">${o.aprN + o.motorN ? `${fC(o.apr + o.motor)} <span class="muted small">· ${o.aprN + o.motorN}</span>` : '—'}</td>
-      <td class="num" data-et="En análisis">${fN(o.pre + o.ana)}</td>
-      <td class="num" data-et="TUD">${fN(o.tud)}</td>
-      <td class="num" data-et="Rechazados">${fN(o.rech)}${o.resc ? ` <span class="etq ok" title="Rescatables">${o.resc} resc.</span>` : ''}</td></tr>`;
+      ${conComp ? `<td class="num c" data-et="Compromiso">${s.n ? fC(s.monto) : '<span class="muted">—</span>'}</td>` : ''}
+      <td data-et="Avance vs meta" class="av-cel">${avance(o, md)}</td>
+      <td class="num" data-et="Proyección" title="Máximo si se formaliza todo: ${fC(maxi(o))}">${fC(proy(o))}</td>
+      <td class="num" data-et="Proy. vs meta">${md ? sem(proy(o) / md, 1) : '—'}</td>
+      <td class="num" data-et="Aprobado sin formalizar">${o.aprN + o.motorN ? `${fC(o.apr + o.motor)} <span class="muted small">· ${o.aprN + o.motorN}</span>` : '<span class="muted">—</span>'}</td>
+      <td class="num" data-et="Análisis · TUD">${fN(o.pre + o.ana)} <span class="muted small">· ${fN(o.tud)}</span></td>
+      <td class="num" data-et="Rechazados">${fN(o.rech)}${o.resc ? ` <span class="etq ok" title="Rescatables">${o.resc}</span>` : ''}</td></tr>`;
   }).join('');
   // equipo elegido
   const ok_ = entraEn(eqSel), mias = filas.filter((r) => ok_(r.eq, r.nit)), T = sumaVivo(filas, eqSel), mT = meta(eqSel), sT = sumaDia(f, eqSel);
   const varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel);
+  // embudo del día: en qué estado están las solicitudes del día
+  const EMB = [['form', 'Formalizadas', T.formN], ['apr', 'Aprobadas sin formalizar', T.aprN + T.motorN], ['ana', 'En análisis', T.pre + T.ana], ['tud', 'TUD', T.tud], ['rech', 'Rechazadas', T.rech]];
+  const nEmb = EMB.reduce((a, x) => a + x[2], 0) || 1;
+  const embudo = `<div class="emb-bar" role="img" aria-label="${EMB.map((x) => `${x[1]} ${x[2]}`).join(', ')}">${EMB.filter((x) => x[2]).map((x) => `<i class="e-${x[0]}" style="flex:${x[2]}" title="${x[1]}: ${x[2]} (${fP(x[2] / nEmb, 0)})"></i>`).join('')}</div>
+    <div class="emb-ley">${EMB.map((x) => `<span><i class="e-${x[0]}"></i>${x[1]} <b>${fN(x[2])}</b></span>`).join('')}</div>`;
   const rech = mias.filter((r) => r.g === 'rech'), porCat = {};
   for (const r of rech) porCat[r.cat] = (porCat[r.cat] || 0) + 1;
   const causas = {};
   for (const r of rech) { const k = r.cat === 'mult' ? 'Múltiples variables' : r.causa; (causas[k] ||= { causa: k, cat: r.cat, n: 0 }).n++; }
-  const topC = Object.values(causas).sort((a, b) => b.n - a.n);
-  const resc = rech.filter((r) => ['resc', 'manchas'].includes(r.cat)).sort((a, b) => (a.cat === b.cat ? String(a.fr || '9').localeCompare(String(b.fr || '9')) : a.cat === 'resc' ? -1 : 1));
+  const topC = Object.values(causas).sort((a, b) => b.n - a.n).slice(0, 12), maxC = topC[0]?.n || 1;
+  const rf = S.seg.rf || 'todos';
+  const rescT = rech.filter((r) => ['resc', 'manchas'].includes(r.cat)).sort((a, b) => (a.cat === b.cat ? String(a.fr || '9').localeCompare(String(b.fr || '9')) || a.causa.localeCompare(b.causa) : a.cat === 'resc' ? -1 : 1));
+  const resc = rescT.filter((r) => rf === 'todos' || r.cat === rf);
   const mult = rech.filter((r) => r.cat === 'mult');
   const aprob = mias.filter((r) => ['apr', 'motor'].includes(r.g)).sort((a, b) => b.m - a.m);
-  // por asesor
+  const asesor = (r) => (r.prom && !r.prom.startsWith('(') ? esc(r.prom) : '<span class="muted">—</span>');
+  // por asesor (solo solicitudes con asesor asignado)
   const A = {};
   for (const r of mias) {
-    if (!r.prom || r.prom.startsWith('(')) continue;  // aún sin asesor asignado
+    if (!r.prom || r.prom.startsWith('(')) continue;
     const a = (A[r.nit || r.prom] ||= { nombre: r.prom, eq: r.eq, n: 0, form: 0, formN: 0, apr: 0, aprN: 0, ana: 0, tud: 0, rech: 0, resc: 0 });
     a.n++;
     if (r.g === 'form') { a.form += +r.m; a.formN++; } else if (r.g === 'apr' || r.g === 'motor') { a.apr += +r.m; a.aprN++; }
@@ -1850,47 +1868,67 @@ function cajaVivo(f, eqSel) {
   const ases = Object.values(A).sort((a, b) => b.form - a.form || b.apr - a.apr || b.n - a.n);
   const colEq = (r) => (varios ? `<td data-et="Equipo">${esc(nom(r.eq))}</td>` : '');
   const thEq = varios ? '<th>Equipo</th>' : '';
-  const cajaKpi = `<div class="kpis">
-      <div class="kpi"><div class="et">Formalizado hoy</div><div class="cifra">${fM(T.form)}</div><div class="small">${fN(T.formN)} créditos${mT ? ` · ${sem(T.form / mT, 1)} de la meta ${fC(mT)}` : ''}</div></div>
-      <div class="kpi"><div class="et">Proyección de cierre</div><div class="cifra">${fM(proy(T))}</div><div class="small">${mT ? `${sem(proy(T) / mT, 1)} de la meta · ` : ''}máximo ${fM(maxi(T))}${sT.n ? ` · comprometió ${fC(sT.monto)}` : ''}</div></div>
-      <div class="kpi"><div class="et">Aprobado sin formalizar</div><div class="cifra">${fM(T.apr + T.motor)}</div><div class="small">${fN(T.aprN)} aprobados${T.motorN ? ` + ${fN(T.motorN)} por motor (falta análisis)` : ''}</div></div>
-      <div class="kpi"><div class="et">En análisis</div><div class="cifra">${fN(T.pre + T.ana)}</div><div class="small">${fN(T.pre)} pre análisis · ${fN(T.ana)} en análisis</div></div>
-      <div class="kpi"><div class="et">TUD</div><div class="cifra">${fN(T.tud)}</div><div class="small">aprobados que no siguieron</div></div>
-      <div class="kpi"><div class="et">Rechazados</div><div class="cifra">${fN(T.rech)}</div><div class="small"><span class="pos">${fN(T.resc)} rescatables</span>${T.manchas ? ` · ${fN(T.manchas)} a cuadro de manchas` : ''}</div></div>
-    </div>`;
-  return `<div class="caja vivo" id="segVivo"><div class="fm-cab"><h3><span class="punto-vivo" aria-hidden="true"></span> En vivo — ${NDIA[dia(f)]} ${ddmm(f)} · ${esc(eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel))}</h3>
-      <div class="der"><span class="muted small">Actualizado ${esc(hora)}${V.meta?.ult_form ? ` · última formalización ${esc(V.meta.ult_form)}` : ''}</span>
-      <button type="button" class="btn lin mini" id="sVivoRec" data-html2canvas-ignore title="Volver a leer el último corte">↻</button>
-      <button type="button" class="btn mini" id="sVivoRes" data-html2canvas-ignore>Copiar avance para WhatsApp</button></div></div>
-    ${cajaKpi}
-    <p class="small muted">Según la bitácora de Genesis, cada 30 minutos de 7:00 a 19:00. Proyección = formalizado + aprobado sin formalizar × ${fP(pct, 0)} (lo que se formalizó el mismo día de lo aprobado en los últimos ${H.dias || 0} días hábiles${H.desde ? `, ${fFecha(H.desde)} a ${fFecha(H.hasta)}` : ''}). Máximo: si se formaliza todo lo aprobado, incluso lo aprobado por motor. La cifra oficial es la del CIT en la carga de mañana.</p>
-    <div class="tabla-wrap"><table class="t resp fm tdia"><thead><tr><th>Grupo</th><th class="num">Formalizado</th><th class="num">Créditos</th><th class="num">Meta del día</th><th class="num c">Compromiso</th>
-      <th class="num">Proyección de cierre</th><th class="num">Proy. vs meta</th><th class="num">Aprobado sin formalizar</th><th class="num">En análisis</th><th class="num">TUD</th><th class="num">Rechazados</th></tr></thead><tbody>${tabla}</tbody></table></div></div>
-  <div class="caja"><div class="fm-cab"><h3>Rechazos de hoy y cuáles se pueden rescatar</h3><span class="muted small">${esc(eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel))} · ${fN(rech.length)} rechazados</span></div>
-    <p class="small">${Object.keys(VIVO_CAT).filter((c) => porCat[c]).map((c) => `${etqCat(c)} ${fN(porCat[c])}`).join(' &nbsp; ') || '<span class="muted">Sin rechazos.</span>'}</p>
-    <div class="dos"><div><h4>Causas</h4>${topC.length ? `<div class="tabla-wrap"><table class="t resp"><thead><tr><th>Causa</th><th>Tipo</th><th class="num">Solicitudes</th></tr></thead><tbody>
-      ${topC.slice(0, 15).map((c) => `<tr><td data-et="Causa">${esc(c.causa)}</td><td data-et="Tipo">${etqCat(c.cat)}</td><td class="num" data-et="Solicitudes">${fN(c.n)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin rechazos.</p>'}</div>
-    <div><h4>Rescatables y cuadro de manchas (${resc.length})</h4>${resc.length ? `<div class="tabla-wrap"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Causa</th><th>¿Cuándo?</th></tr></thead><tbody>
-      ${resc.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${esc(r.prom && !r.prom.startsWith('(') ? r.prom : '')}</td>${colEq(r)}<td data-et="Causa">${etqCat(r.cat)} ${esc(r.causa)}</td><td data-et="¿Cuándo?" class="small">${esc(r.resc || '')}</td></tr>`).join('')}</tbody></table></div>`
-      : '<p class="muted small">Ningún rechazo rescatable por ahora.</p>'}</div></div>
-    ${mult.length ? `<details class="caja det"><summary>Rechazados por múltiples variables (${mult.length})</summary><div class="tabla-wrap"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Reglas que rechazaron</th></tr></thead><tbody>
-      ${mult.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${esc(r.prom && !r.prom.startsWith('(') ? r.prom : '')}</td>${colEq(r)}<td data-et="Reglas" class="small">${esc((r.reglas || []).join(' · '))}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
-    <p class="small muted">Causa según las reglas del motor que rechazaron (sin contar las informativas). Una sola regla: se muestra la causa. Rescatables: edad menor a la mínima, ingreso bruto, estabilidad laboral, monto disponible, días de mora actual y pagos desde el último desembolso. Referencias del sector financiero (RSF) y comercial (RSC): revisar en el cuadro de manchas cuándo puede volver a aplicar. Varias reglas: "múltiples variables".</p></div>
-  <div class="caja"><div class="fm-cab"><h3>Por asesor hoy</h3><span class="muted small">${esc(eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel))}</span></div>
-    ${ases.length ? `<div class="tabla-wrap"><table class="t resp tdia"><thead><tr><th>Asesor</th>${thEq}<th class="num">Solicitudes</th><th class="num">Formalizado</th><th class="num">Aprobado sin formalizar</th><th class="num">En análisis</th><th class="num">TUD</th><th class="num">Rechazados</th></tr></thead><tbody>
+  return `<div class="caja vivo" id="segVivo">
+    <div class="fm-cab"><h3><span class="punto-vivo" aria-hidden="true"></span> En vivo · ${esc(nomSel)}</h3>
+      <div class="der"><span class="small">Actualizado <b>${esc(hora)}</b>${V.meta?.ult_form ? ` · última formalización ${esc(V.meta.ult_form)}` : ''}</span>
+      <button type="button" class="btn lin mini" id="sVivoRec" data-html2canvas-ignore title="Volver a leer el último corte">↻ Actualizar</button>
+      <button type="button" class="btn lin mini" id="sVivoRes" data-html2canvas-ignore>Copiar para WhatsApp</button>
+      <button type="button" class="btn lin mini" data-foto="segVivo" data-html2canvas-ignore title="Descargar como imagen">📷 Foto</button></div></div>
+    <div class="vivo-hero">
+      <div class="vh-av">
+        <div class="vh-cifras">
+          <div><div class="et">Formalizado</div><div class="cifra">${fM(T.form)}</div><div class="small muted">${fN(T.formN)} créditos${mT ? ` · ${fP(T.form / mT, 0)} de la meta` : ''}</div></div>
+          <div><div class="et">Proyección de cierre</div><div class="cifra pr">${fM(proy(T))}</div><div class="small">${mT ? `${sem(proy(T) / mT, 1)} de la meta` : ''}</div></div>
+          <div><div class="et">Meta del día</div><div class="cifra mt">${mT ? fM(mT) : '—'}</div><div class="small muted">${sT.n ? `comprometido ${fM(sT.monto)}` : 'sin compromiso cargado'}</div></div>
+        </div>
+        ${avance(T, mT, true)}
+        <div class="av-ley"><span><i class="av-f"></i>Formalizado</span><span><i class="av-p"></i>Proyección</span><span><b class="av-m"></b>Meta</span><span><b class="av-x"></b>Máximo ${fM(maxi(T))}</span></div>
+        <details class="como"><summary>¿Cómo se calcula?</summary><p class="small muted">Según la bitácora de Genesis, cada 30 minutos de 7:00 a 19:00. <b>Proyección</b> = formalizado + aprobado sin formalizar × ${fP(pct, 0)}, que es lo que se formalizó el mismo día de lo aprobado en los últimos ${H.dias || 0} días hábiles${H.desde ? ` (${fFecha(H.desde)} a ${fFecha(H.hasta)})` : ''}. <b>Máximo</b>: si se formaliza todo lo aprobado, incluso lo aprobado solo por el motor. La cifra oficial es la del CIT en la carga de mañana.</p></details>
+      </div>
+      <div class="vh-emb"><div class="et">Las ${fN(T.n)} solicitudes del día</div>${embudo}
+        <div class="vh-mini">
+          <div><span class="et">Aprobado sin formalizar</span><b>${fM(T.apr + T.motor)}</b><span class="small muted">${fN(T.aprN)} aprobados${T.motorN ? ` + ${fN(T.motorN)} solo por motor` : ''}</span></div>
+          <div><span class="et">Rechazos rescatables</span><b class="pos">${fN(T.resc)}</b><span class="small muted">${T.manchas ? `${fN(T.manchas)} a cuadro de manchas` : `de ${fN(T.rech)} rechazos`}</span></div>
+        </div></div>
+    </div>
+    <h4 class="vivo-sub">Por equipo <span class="muted small">· toque un equipo para filtrar</span></h4>
+    <div class="tabla-wrap"><table class="t resp fm tdia tvivo"><thead><tr><th>Grupo</th><th class="num">Formalizado · #</th><th class="num">Meta del día</th>${conComp ? '<th class="num c">Compromiso</th>' : ''}
+      <th>Avance vs meta</th><th class="num">Proyección</th><th class="num">Proy. vs meta</th><th class="num">Aprobado s/f · #</th><th class="num">Análisis · TUD</th><th class="num">Rechazos</th></tr></thead><tbody>${tabla}</tbody></table></div>
+  </div>
+  <div class="caja" id="segRech"><div class="fm-cab"><h3>Rechazos de hoy · ${esc(nomSel)}</h3><span class="muted small">${fN(rech.length)} rechazados</span></div>
+    <div class="cat-tiles">${Object.keys(VIVO_CAT).map((c) => `<div class="cat-t ${VIVO_CAT[c][1] || 'gris'}"><b>${fN(porCat[c] || 0)}</b><span>${esc(VIVO_CAT[c][0])}</span></div>`).join('')}</div>
+    <div class="dos"><div><h4>Causas más frecuentes</h4>${topC.length ? `<div class="barras-c">${topC.map((c) => `<div class="bc"><span class="bc-n" title="${esc(c.causa)}">${esc(c.causa)}</span>
+        <span class="bc-b"><i class="${VIVO_CAT[c.cat]?.[1] || 'gris'}" style="width:${((c.n / maxC) * 100).toFixed(1)}%"></i></span><b>${fN(c.n)}</b></div>`).join('')}</div>` : '<p class="muted small">Sin rechazos.</p>'}</div>
+      <div><h4>Cómo se lee</h4><ul class="small como-lee">
+        <li>${etqCat('resc')} una sola regla que puede cambiar: edad menor a la mínima, ingreso, estabilidad laboral, monto disponible, mora actual o pagos. Abajo dice cuándo.</li>
+        <li>${etqCat('manchas')} una referencia del sector financiero (RSF) o comercial (RSC): revisar en el cuadro de manchas cuándo puede volver a aplicar.</li>
+        <li>${etqCat('mult')} el motor rechazó por varias reglas a la vez.</li>
+        <li>${etqCat('no')} una sola regla que no cambia pronto (capacidad de pago, listas, mora Instacredit, zona de riesgo…).</li>
+        <li>No cuentan las reglas informativas del motor.</li></ul></div></div>
+    <div class="fm-cab vivo-sub"><h4>Para rescatar (${rescT.length})</h4>
+      <div class="seg" role="group" aria-label="Filtrar">${[['todos', 'Todos'], ['resc', 'Rescatables'], ['manchas', 'Cuadro de manchas']].map(([k, t]) => `<button type="button" class="${rf === k ? 'on' : ''}" aria-pressed="${rf === k}" data-rf="${k}">${t}</button>`).join('')}</div></div>
+    ${resc.length ? `<div class="tabla-wrap corta"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Tipo</th><th>Causa</th><th>¿Cuándo se puede rescatar?</th></tr></thead><tbody>
+      ${resc.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${asesor(r)}</td>${colEq(r)}<td data-et="Tipo">${etqCat(r.cat)}</td><td data-et="Causa">${esc(r.causa)}</td><td data-et="¿Cuándo?" class="small">${esc(r.resc || '')}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted small">Ningún rechazo rescatable por ahora.</p>'}
+    ${mult.length ? `<details class="caja det"><summary>Rechazados por múltiples variables (${mult.length})</summary><div class="tabla-wrap corta"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Reglas que rechazaron</th></tr></thead><tbody>
+      ${mult.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${asesor(r)}</td>${colEq(r)}<td data-et="Reglas" class="small">${esc((r.reglas || []).join(' · '))}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+  </div>
+  <div class="caja"><div class="fm-cab"><h3>Por asesor hoy · ${esc(nomSel)}</h3><span class="muted small">asesores con solicitudes asignadas</span></div>
+    ${ases.length ? `<div class="tabla-wrap corta"><table class="t resp tdia"><thead><tr><th>Asesor</th>${thEq}<th class="num">Solicitudes</th><th class="num">Formalizado · #</th><th class="num">Aprobado s/f · #</th><th class="num">En análisis</th><th class="num">TUD</th><th class="num">Rechazos</th></tr></thead><tbody>
       ${ases.map((a) => `<tr><td data-et="Asesor">${esc(a.nombre)}</td>${colEq(a)}<td class="num" data-et="Solicitudes">${fN(a.n)}</td>
-        <td class="num" data-et="Formalizado">${a.formN ? `<b>${fC(a.form)}</b> <span class="muted small">· ${a.formN}</span>` : '—'}</td>
-        <td class="num" data-et="Aprobado sin formalizar">${a.aprN ? `${fC(a.apr)} <span class="muted small">· ${a.aprN}</span>` : '—'}</td>
-        <td class="num" data-et="En análisis">${a.ana || '—'}</td><td class="num" data-et="TUD">${a.tud || '—'}</td>
-        <td class="num" data-et="Rechazados">${a.rech || '—'}${a.resc ? ` <span class="etq ok">${a.resc} resc.</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin solicitudes hoy.</p>'}
-    ${aprob.length ? `<details class="caja det"><summary>Aprobados sin formalizar para darles seguimiento (${aprob.length})</summary><div class="tabla-wrap"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Estado</th><th>Tipo</th><th class="num">Monto</th><th>Aprobado</th></tr></thead><tbody>
-      ${aprob.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${esc(r.prom && !r.prom.startsWith('(') ? r.prom : '')}</td>${colEq(r)}<td data-et="Estado" class="small">${esc(r.est)}</td><td data-et="Tipo" class="small">${esc(tipoNom(r.tipo))}</td>
-        <td class="num" data-et="Monto">${fC(r.m)}</td><td data-et="Aprobado" class="small">${r.ha ? 'hoy ' + esc(r.ha) : r.g === 'motor' ? 'por motor' : r.antes ? 'días anteriores' : ''}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+        <td class="num" data-et="Formalizado">${a.formN ? `<b>${fC(a.form)}</b> <span class="muted small">· ${a.formN}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="num" data-et="Aprobado sin formalizar">${a.aprN ? `${fC(a.apr)} <span class="muted small">· ${a.aprN}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="num" data-et="En análisis">${a.ana || '<span class="muted">—</span>'}</td><td class="num" data-et="TUD">${a.tud || '<span class="muted">—</span>'}</td>
+        <td class="num" data-et="Rechazos">${a.rech || '<span class="muted">—</span>'}${a.resc ? ` <span class="etq ok" title="Rescatables">${a.resc}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin solicitudes asignadas hoy.</p>'}
+    ${aprob.length ? `<details class="caja det"><summary>Aprobados sin formalizar para darles seguimiento (${aprob.length})</summary><div class="tabla-wrap corta"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Estado</th><th>Tipo de crédito</th><th class="num">Monto</th><th>Aprobado</th></tr></thead><tbody>
+      ${aprob.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${asesor(r)}</td>${colEq(r)}<td data-et="Estado" class="small">${esc(r.est)}</td><td data-et="Tipo" class="small">${esc(tipoNom(r.tipo))}</td>
+        <td class="num" data-et="Monto">${r.m ? fC(r.m) : '<span class="muted">—</span>'}</td><td data-et="Aprobado" class="small">${r.ha ? 'hoy ' + esc(r.ha) : r.g === 'motor' ? 'solo por motor' : r.antes ? 'días anteriores' : ''}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
   </div>`;
 }
 function conectarVivo(f, eqSel) {
   const rec = $('sVivoRec');
   if (rec) rec.onclick = () => { delete S.vivo[f]; cargarVivo(f); };
+  $('vSeguimiento').querySelectorAll('[data-rf]').forEach((b) => (b.onclick = () => { S.seg.rf = b.dataset.rf; pintar(); }));
   const b = $('sVivoRes'), V = S.vivo?.[f];
   if (!b || !V?.filas) return;
   b.onclick = async () => {
