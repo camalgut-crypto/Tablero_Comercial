@@ -2,10 +2,12 @@
 
 Uso:  python worker/seguimiento.py [AAAA-MM-DD]
 Lo corre la tarea "Tablero Comercial - Seguimiento del dia" cada 30 minutos de 7:00 a 19:00, lunes a sábado.
+  --si-hace-falta: no corre si otra computadora ya subió un corte hace menos de 25 minutos
+                   (lo usa la computadora de respaldo, que corre a los :15 y :45).
 """
 import logging
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -46,8 +48,22 @@ def leer(cfg: dict, hoy: date) -> dict[str, pd.DataFrame]:
         return {"bitacora": bit, "motor": motor, "promotores": _df(cn, texto("promotores")), "hist": _df(cn, texto("seg_historico"))}
 
 
-def main(hoy: date):
+MINUTOS_RESPALDO = 25
+
+
+def hay_corte_reciente(sb: Supabase, hoy: date) -> bool:
+    r = sb.leer("tc_seguimiento", f"&fecha=eq.{hoy.isoformat()}", cols="actualizado")
+    if not r:
+        return False
+    t = datetime.fromisoformat(r[0]["actualizado"])
+    return datetime.now(t.tzinfo) - t < timedelta(minutes=MINUTOS_RESPALDO)
+
+
+def main(hoy: date, si_hace_falta: bool = False):
     cfg = leer_config()
+    if si_hace_falta and hay_corte_reciente(Supabase(cfg["supabase"]), hoy):
+        log.info("Otra computadora subió un corte hace menos de %d minutos: no hace falta.", MINUTOS_RESPALDO)
+        return
     d = leer(cfg["servidor"], hoy)
     paq = seguimiento.preparar(d["bitacora"], d["motor"], d["promotores"], d["hist"], hoy, datetime.now().astimezone())
     Supabase(cfg["supabase"]).rpc("tc_seguimiento_cargar", {"p_fecha": paq["fecha"], "p": paq})
@@ -58,7 +74,8 @@ def main(hoy: date):
 
 if __name__ == "__main__":
     try:
-        main(date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else date.today())
+        args = [a for a in sys.argv[1:] if not a.startswith("--")]
+        main(date.fromisoformat(args[0]) if args else date.today(), "--si-hace-falta" in sys.argv)
     except Exception:
         log.exception("El seguimiento falló")
         sys.exit(1)

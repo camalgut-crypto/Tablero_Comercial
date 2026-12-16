@@ -3,6 +3,7 @@
 Uso:  python worker/actualizar.py [AAAA-MM-DD]
   fecha: día de la carga (por omisión hoy; el día 1 se recarga el mes anterior).
   Cada carga sube también el mes anterior completo, para la comparación "vs mes anterior" al mismo corte.
+  --si-hace-falta: no corre si hoy ya hay una carga (la usa la computadora de respaldo, a las 8:00).
 """
 import logging
 import sys
@@ -32,9 +33,12 @@ def subir(sb, cfg, fecha: date, correcciones: dict, feriados: dict, que: str):
     return p
 
 
-def main(fecha: date):
+def main(fecha: date, si_hace_falta: bool = False):
     cfg = leer_config()
     sb = Supabase(cfg["supabase"])
+    if si_hace_falta and sb.leer("tc_cargas", f"&fecha_carga=eq.{fecha.isoformat()}&limit=1", cols="id"):
+        log.info("Hoy ya hay una carga (la subió otra computadora): no hace falta.")
+        return
     correcciones = {r["llave"]: r["nit_promotor"] for r in sb.leer("tc_correcciones")}
     feriados = {date.fromisoformat(r["fecha"]): float(r["valor"]) for r in sb.leer("tc_feriados")}
     # 1) Mes anterior completo (para comparar al mismo corte). Con fecha = día 1 del mes en curso,
@@ -55,7 +59,8 @@ def main(fecha: date):
 
 if __name__ == "__main__":
     try:
-        main(date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else date.today())
+        args = [a for a in sys.argv[1:] if not a.startswith("--")]
+        main(date.fromisoformat(args[0]) if args else date.today(), "--si-hace-falta" in sys.argv)
     except Exception:
         log.exception("La carga falló")
         sys.exit(1)

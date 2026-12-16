@@ -25,8 +25,8 @@ class Supabase:
             raise RuntimeError(f"Supabase {r.status_code}: {r.text[:300]}")
         return r.json() if r.text else None
 
-    def leer(self, tabla: str, filtro: str = "") -> list[dict]:
-        return self._ok(requests.get(f"{self.url}/rest/v1/{tabla}?select=*{filtro}", headers=self.h, timeout=60))
+    def leer(self, tabla: str, filtro: str = "", cols: str = "*") -> list[dict]:
+        return self._ok(requests.get(f"{self.url}/rest/v1/{tabla}?select={cols}{filtro}", headers=self.h, timeout=60))
 
     def rpc(self, funcion: str, args: dict):
         return self._ok(requests.post(f"{self.url}/rest/v1/rpc/{funcion}", headers=self.h, json=args, timeout=300))
