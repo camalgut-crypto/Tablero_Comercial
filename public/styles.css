@@ -388,3 +388,14 @@ details.gente summary { cursor: pointer; font-weight: 700; color: var(--verde); 
 .hall-hijos h4 { margin: 0 0 8px; font-size: 14px; }
 .hall-hijos .hh { background: var(--suave); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; }
 .hall-hijos ol { margin: 4px 0 2px 18px; padding: 0; font-size: 13px; }
+
+/* ---------- Cumplimiento, Seguimiento del día, Auditoría ---------- */
+.th-sub { font-size: 10px; font-weight: 400; text-transform: none; opacity: .85; }
+.caja h4 { margin: 6px 0 8px; font-size: 14px; }
+.nowrap { white-space: nowrap; }
+.aud-filtros { gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.aud-filtros select { max-width: 220px; } .aud-filtros input { max-width: 320px; flex: 1 1 220px; }
+table.aud td { vertical-align: top; }
+.chg { display: inline-block; margin: 0 12px 3px 0; }
+.chg s { color: var(--bad); opacity: .8; } .chg ins { color: var(--ok); text-decoration: none; font-weight: 600; }
+details.caja.det > summary { cursor: pointer; }

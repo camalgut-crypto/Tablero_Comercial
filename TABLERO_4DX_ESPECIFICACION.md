@@ -247,6 +247,24 @@ Para cada asesor:
 - **Foto:** botón para descargar una imagen del marcador y compartirla por WhatsApp.
 - **Cargar reporte** (solo el administrador), **Usuarios**, **Configuración** (feriados, respaldo) y **Auditoría**.
 
+### 7.6 Cumplimiento de compromiso
+
+El compromiso de la semana es la suma del compromiso del día. "Real de lo comprometido" cuenta solo a los equipos y días que se comprometieron y ya tienen dato.
+
+- **¿Cumplió su compromiso?** Tabla por equipo de la semana elegida: meta, compromiso, real de lo comprometido, % del compromiso, ✔ Cumplió / ✘ No cumplió, real de la semana, % de la meta y lo mismo en créditos. Una semana en curso sale como "en curso".
+- **Historial del mes:** cada equipo semana por semana (real / comprometido), semanas cumplidas y % del compromiso del mes.
+- **¿Cumplimos lo que comprometemos?** El cumplimiento día por día de la semana (la misma tabla que en Compromiso del día).
+- **Acciones de la semana:** las que vencían esa semana: hechas, no se hicieron, vencidas sin cerrar y abiertas a tiempo.
+- En el **Marcador** sale la tabla de la semana anterior (zonas y canales) con el resumen "N de M equipos cumplieron · % de la meta del país".
+
+### 7.7 Seguimiento del día
+
+Cómo cerró un día (por omisión, el último con datos): colocado contra la meta del día y contra el compromiso por equipo, asesores que colocaron (contra el HC), de dónde salía el compromiso, quién colocó y quién no (asesores con meta, sin salida) y acciones vencidas sin cerrar. Resumen copiable para WhatsApp.
+
+### 7.8 Resumen por canal de constancia
+
+En Números del equipo: por canal y zona, cuántas personas colocan casi todos los días, cada 2, cada 3 o más y sin colocar (semana o mes), con el % de gente que coloca casi todos los días.
+
 ---
 
 ## 8. Requisitos no funcionales
