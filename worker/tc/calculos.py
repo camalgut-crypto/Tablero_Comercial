@@ -149,6 +149,16 @@ def preparar(datos: dict, fecha_carga: date, asignaciones: dict | None = None,
             f"{r.llave} → {r.equipo} ({r.origen_equipo}, C${r.monto:,.0f})" for r in rescatados.itertuples()))
     n_bi = co.llave.isin(bi_llave.index).sum()
     avisos.append(f"Créditos de colocación encontrados en la bitácora: {n_bi} de {len(co)}.")
+    # La colocación es la última foto del CIT (sql/colocacion.sql), igual que el reporte de canal: los reversados
+    # ya no vienen. Solo se avisan los que Genesis aún no da por formalizados, para revisar.
+    formalizada = bi.dropna(subset=["llave"]).groupby("llave").Fecha_Formalizado.apply(lambda s: s.notna().any())
+    estado = co.llave.map(bi_llave.Estado)
+    raros = co[(co.monto > 0) & (~co.llave.isin(bi_llave.index) | co.llave.map(formalizada).eq(False))]
+    if len(raros):
+        avisos.append("Créditos del CIT sin formalizar en Genesis (revisar): " + "; ".join(
+            f"{r.llave} {r.equipo} C${r.monto:,.0f} "
+            f"{'NO ESTÁ EN BITÁCORA' if pd.isna(estado.get(r.Index)) else estado.get(r.Index)}"
+            for r in raros.itertuples()))
 
     return dict(inicio=inicio, fin=fin, hasta=hasta, fecha_carga=fecha_carga, cal=cal, metas=me,
                 coloc=co, bitacora=bi, promotores=pr, meta_pais=meta_pais, avisos=avisos,

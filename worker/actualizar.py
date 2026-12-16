@@ -41,7 +41,10 @@ def main(fecha: date):
     #    el período es el mes anterior entero. Se sube primero para que la última carga sea la del mes en curso.
     inicio, _, _ = calculos.periodo(fecha)
     try:
-        subir(sb, cfg, inicio, correcciones, feriados, "mes anterior")
+        pa = subir(sb, cfg, inicio, correcciones, feriados, "mes anterior")
+        for a in pa["avisos"]:
+            if "Genesis" in a:
+                log.info("Aviso (mes anterior): %s", a)
     except Exception:
         log.exception("No se pudo subir el mes anterior; se sigue con el mes en curso")
     # 2) Mes en curso
