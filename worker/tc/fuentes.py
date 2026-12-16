@@ -22,8 +22,9 @@ def leer(cfg: dict, fecha_hoy: date | None = None, cache: Path | None = None) ->
     """fecha_hoy=None usa la fecha del servidor. cache: carpeta para guardar/reutilizar (solo pruebas)."""
     if cache and all((cache / f"{n}.pkl").exists() for n in CONSULTAS):
         datos = {n: pd.read_pickle(cache / f"{n}.pkl") for n in CONSULTAS}  # sin tipos_fuera: no hace falta
-        if (cache / "motor.pkl").exists():
-            datos["motor"] = pd.read_pickle(cache / "motor.pkl")
+        for extra in ("motor", "disponible"):
+            if (cache / f"{extra}.pkl").exists():
+                datos[extra] = pd.read_pickle(cache / f"{extra}.pkl")
         return datos
     datos = {}
     with conectar(cfg) as cn:
@@ -43,6 +44,10 @@ def leer(cfg: dict, fecha_hoy: date | None = None, cache: Path | None = None) ->
             datos["motor"] = _motor(cn, datos["bitacora"])
         except Exception as e:  # noqa: BLE001
             datos["motor_error"] = str(e)
+        try:  # monto disponible del motor de los formalizados (uso del disponible); si falla, la carga sigue sin él
+            datos["disponible"] = _disponible(cn, datos["bitacora"])
+        except Exception as e:  # noqa: BLE001
+            datos["disponible_error"] = str(e)
     if cache:
         cache.mkdir(parents=True, exist_ok=True)
         for n, df in datos.items():
@@ -57,6 +62,20 @@ def _motor(cn, bitacora: pd.DataFrame) -> pd.DataFrame:
     if not ids:
         return pd.DataFrame(columns=["Solicitud", "Fecha", "idRegla", "nombre", "valorAnalizar", "valorReferencia", "leyendaAnalisis"])
     sql = (SQL / "seg_motor.sql").read_text(encoding="utf-8").replace("{IDS}", ",".join(map(str, ids)))
+    cur = cn.cursor()
+    cur.execute(sql)
+    while cur.description is None and cur.nextset():
+        pass
+    return pd.DataFrame.from_records([tuple(f) for f in cur.fetchall()], columns=[c[0] for c in cur.description])
+
+
+def _disponible(cn, bitacora: pd.DataFrame) -> pd.DataFrame:
+    """Monto disponible según el motor (regla 406) de las solicitudes con fecha de formalización."""
+    f = pd.to_datetime(bitacora.Fecha_Formalizado, errors="coerce")
+    ids = sorted({int(x) for x in pd.to_numeric(bitacora.loc[f.dt.year >= 2000, "Num_Solicitud"], errors="coerce").dropna()})
+    if not ids:
+        return pd.DataFrame(columns=["Solicitud", "disponible"])
+    sql = (SQL / "motor_disponible.sql").read_text(encoding="utf-8").replace("{IDS}", ",".join(map(str, ids)))
     cur = cn.cursor()
     cur.execute(sql)
     while cur.description is None and cur.nextset():

@@ -309,6 +309,14 @@ En Hallazgos, para el equipo elegido: solicitudes creadas en el mes y rechazadas
 - Por equipo (en el total, el CDN y las zonas) y por persona, con la regla más frecuente de cada uno. El % de rechazo sale en verde o rojo contra el total del equipo elegido.
 - No se muestra el monto: en los rechazados por el motor Genesis casi nunca registra el monto solicitado.
 
+### 7.11 Uso del monto disponible
+
+En Hallazgos, para el equipo elegido (tabla `tc_disponible`, migración `supabase/2026-12-16_uso_disponible.sql`). Solo **Asalariado y Personal gobierno**: en esos productos el monto disponible del motor (regla 406, "MONTO DISPONIBLE") es lo máximo que el asesor le puede ofrecer al cliente. En pensionados, PYMES y moto el disponible no es el que se ocupa (confirmado por la Gerencia Comercial el 16-dic-2026).
+
+- Créditos del mes (CIT) por tramo de desembolso ÷ disponible: usaron todo (99% a 101%), 75% a 99%, 50% a 75%, menos de la mitad, más que el disponible y sin dato del motor.
+- **Disponible sin usar:** lo que faltó para llegar al disponible en los créditos que quedaron abajo.
+- Por equipo (en el total, el CDN y las zonas) y por persona, ordenado por disponible sin usar. El % que usó todo sale en verde o rojo contra el total del equipo elegido. "Más que el disponible" y "sin dato del motor" no entran en el %.
+
 ## 8. Requisitos no funcionales
 
 - **Funcionar bien en el celular:** la mayoría de líderes lo ve ahí. Las tablas se convierten en tarjetas y los encabezados quedan fijos al hacer scroll.

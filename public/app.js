@@ -226,9 +226,9 @@ async function cargar() {
       todo('tc_acciones'), todo('tc_salidas'), todo('tc_compromisos_dia', entre),
       todo('tc_config', (q) => q.in('clave', ['corporativo_zonas', 'corporativo_coberturas'])),
     ]);
-    const [tipos, tiempos, rech] = await Promise.all([todo('tc_tipos', delMes).catch(() => null), todo('tc_tiempos', delMes).catch(() => null),
-      todo('tc_rechazos', delMes).catch(() => null)]);
-    S.D = { carga, mes, finMes, tipos, tiempos, rech, cal, diario, ases, emb, med, metasA, asignaciones: asig.filter((a) => a.equipo !== CORP), fer, comp, acc, sal, compDia, corpZonas: cfgCorp.find((c) => c.clave === 'corporativo_zonas')?.valor || {},
+    const [tipos, tiempos, rech, disp] = await Promise.all([todo('tc_tipos', delMes).catch(() => null), todo('tc_tiempos', delMes).catch(() => null),
+      todo('tc_rechazos', delMes).catch(() => null), todo('tc_disponible', delMes).catch(() => null)]);
+    S.D = { carga, mes, finMes, tipos, tiempos, rech, disp, cal, diario, ases, emb, med, metasA, asignaciones: asig.filter((a) => a.equipo !== CORP), fer, comp, acc, sal, compDia, corpZonas: cfgCorp.find((c) => c.clave === 'corporativo_zonas')?.valor || {},
       corpCob: cfgCorp.find((c) => c.clave === 'corporativo_coberturas')?.valor || [] };
     S.M = modelo(S.D);
     S.MA = await modeloAnterior();
@@ -1678,6 +1678,60 @@ function cajaRechazos(eq) {
       "${esc(VIVO_CAT.analista[0])}" incluye los rechazos del analista y del asesor. % de solicitudes en verde o rojo: menos o más rechazo que el total ${esc(eq in ZONAS ? 'de la zona' : eq === TOTAL ? 'del país' : 'del equipo')}.</p></div>`;
 }
 
+// ---- uso del monto disponible (tabla tc_disponible): Asalariado y Personal gobierno contra el disponible del motor
+const DP_T = [['completo', 'Usaron todo', 'ok'], ['t75', '75% a 99%', 'info'], ['t50', '50% a 75%', 'warn'], ['t0', 'Menos de la mitad', 'bad'],
+  ['mas', 'Más que el disponible', 'gris'], ['sd', 'Sin dato del motor', 'gris']];
+function sumaDisp(rows) {
+  const o = { n: 0, no: 0, t: {} };
+  for (const [k] of DP_T) o.t[k] = 0;
+  for (const r of rows) { o.n += +r.n; o.no += +r.no_usado; o.t[r.tramo] = (o.t[r.tramo] || 0) + +r.n; }
+  o.comp = o.t.completo + o.t.t75 + o.t.t50 + o.t.t0;  // con dato comparable
+  o.abajo = o.t.t75 + o.t.t50 + o.t.t0;
+  o.pTodo = o.comp ? o.t.completo / o.comp : null;
+  return o;
+}
+function cajaDisponible(eq) {
+  const cab = `<div class="fm-cab"><h3>💰 Uso del monto disponible — Asalariado y Personal gobierno</h3><span class="muted small">Cuánto del disponible del cliente se le colocó</span></div>`;
+  if (!S.D.disp) return `<div class="caja">${cab}<p class="muted">Falta activar el uso del monto disponible: hay que correr <b>supabase/2026-12-16_uso_disponible.sql</b> en Supabase y volver a hacer la carga.</p></div>`;
+  const ok_ = entraEn(eq), rows = S.D.disp.filter((r) => ok_(r.equipo, r.nit));
+  if (!rows.length) return `<div class="caja">${cab}<p class="muted">${S.D.disp.length ? 'Sin créditos de Asalariado ni Personal gobierno en el mes para este equipo.' : 'El uso del disponible aparece con la próxima carga diaria.'}</p></div>`;
+  const T = sumaDisp(rows);
+  const subs = eq === TOTAL ? [...CANALES, ...ZONAS['Zona 1'], ...ZONAS['Zona 2'], CORP] : eq === CDN ? [...CDNS, CORP] : eq in ZONAS ? ZONAS[eq] : [];
+  const vista = S.dpVista === 'persona' || !subs.length ? 'persona' : 'equipo';
+  const L = (vista === 'equipo'
+    ? subs.map((e) => { const f = entraEn(e); return { k: lbl(e), eq: e, o: sumaDisp(rows.filter((r) => f(r.equipo, r.nit))) }; })
+    : Object.values(rows.reduce((G, r) => ((G[r.nit] ||= []).push(r), G), {})).map((l) => ({ k: l[0].promotor, eq: subs.length ? l[0].equipo : null, sin: l[0].nit.startsWith('(sin'), o: sumaDisp(l) }))
+      .sort((a, b) => a.sin - b.sin || b.o.no - a.o.no || b.o.n - a.o.n)).filter((g) => g.o.n);
+  const vsT = (v) => (v == null ? '—' : `<span class="${T.pTodo == null ? '' : v >= T.pTodo + 0.005 ? 'pos' : v <= T.pTodo - 0.005 ? 'neg' : ''}">${fP(v, 0)}</span>`);
+  const n0 = (v) => (v ? fN(v) : '<span class="muted">—</span>');
+  const fila = (o, tot) => `<td class="num" data-et="Créditos"><b>${fN(o.n)}</b></td>
+    <td class="num" data-et="Usaron todo">${o.comp ? `${fN(o.t.completo)} <span class="small">· ${tot ? fP(o.pTodo, 0) : vsT(o.pTodo)}</span>` : '<span class="muted">—</span>'}</td>
+    <td class="num" data-et="Quedaron abajo">${n0(o.abajo)}</td><td class="num" data-et="Menos de la mitad">${n0(o.t.t0)}</td>
+    <td class="num c" data-et="Disponible sin usar">${o.no ? `<b>${fC(o.no)}</b>` : '<span class="muted">—</span>'}</td>
+    <td class="num" data-et="Más que el disponible">${n0(o.t.mas)}</td><td class="num" data-et="Sin dato del motor">${n0(o.t.sd)}</td>`;
+  const nomCol = vista === 'equipo' ? 'Equipo' : 'Asesor';
+  const tabla = `<table class="t resp tdia"><thead><tr><th>${nomCol}</th><th class="num">Créditos</th><th class="num">Usaron todo<div class="th-sub"># · % de los que tienen dato</div></th>
+      <th class="num">Quedaron abajo</th><th class="num">Menos de la mitad</th><th class="num c">Disponible sin usar</th><th class="num">Más que el disponible</th><th class="num">Sin dato del motor</th></tr></thead><tbody>
+    ${L.map((g, i) => `<tr class="${g.sin ? 'salio' : ''}"><td data-et="${nomCol}">${vista === 'equipo' ? `<a href="#" data-ficha="${esc(g.eq)}">${esc(g.k)}</a>` : `<span class="muted">${i + 1}.</span> ${esc(g.k)}${g.eq ? ` <span class="muted small">· ${esc(nom(g.eq))}</span>` : ''}`}</td>${fila(g.o, false)}</tr>`).join('')}
+    <tr class="tot"><td data-et="${nomCol}">${esc(eq in ZONAS ? 'Total ' + eq : lbl(eq))}</td>${fila(T, true)}</tr></tbody></table>`;
+  const ctrl = subs.length ? `<div class="fila tipo-ctrl"><div class="seg" role="group" aria-label="Ver"><span>Ver</span>
+    ${[['equipo', 'Por equipo'], ['persona', 'Por persona']].map(([k, t]) => `<button type="button" data-dpvista="${k}" class="${vista === k ? 'on' : ''}" aria-pressed="${vista === k}">${t}</button>`).join('')}</div></div>` : '';
+  const barra = `<div class="emb-bar tm-bar" role="img" aria-label="${DP_T.map(([k, t]) => `${t} ${T.t[k]}`).join(', ')}">${DP_T.filter(([k]) => T.t[k]).map(([k, t, c]) =>
+    `<i class="${c}" style="flex:${T.t[k]}" title="${t}: ${T.t[k]}"></i>`).join('')}</div>
+    <div class="emb-ley">${DP_T.map(([k, t, c]) => `<span><i class="tm ${c}"></i>${t} <b>${fN(T.t[k])}</b></span>`).join('')}</div>`;
+  return `<div class="caja">${cab}
+    <div class="cat-tiles">
+      <div class="cat-t bad"><b>${fM(T.no)}</b><span>Disponible sin usar · ${fN(T.abajo)} créditos quedaron abajo</span></div>
+      <div class="cat-t ok"><b>${fP(T.pTodo, 0)}</b><span>Usaron todo el disponible · ${fN(T.t.completo)} de ${fN(T.comp)}</span></div>
+      <div class="cat-t"><b>${fN(T.n)}</b><span>Créditos de Asalariado y Personal gobierno</span></div>
+    </div>
+    ${barra}
+    ${ctrl}<div class="tabla-wrap">${tabla}</div>
+    <p class="small muted">Créditos del mes (CIT) de Asalariado y Personal gobierno: lo desembolsado contra el monto disponible del cliente según el motor (regla 406), que en esos productos es lo máximo que se le puede ofrecer.
+      Usaron todo: desembolso entre 99% y 101% del disponible. Disponible sin usar: lo que faltó para llegar al disponible en los que quedaron abajo.
+      "Más que el disponible" y "sin dato del motor" no entran en el % (vale la pena revisarlos). % en verde o rojo: más o menos que el total ${esc(eq in ZONAS ? 'de la zona' : eq === TOTAL ? 'del país' : 'del equipo')}.</p></div>`;
+}
+
 function cajaTipos(eq) {
   const cab = `<div class="fm-cab"><h3>🧾 Tipo de crédito — aporte por producto</h3><span class="muted small">El % es cuánto pesa cada producto en el total de cada etapa</span></div>`;
   if (!S.D.tipos) return `<div class="caja">${cab}<p class="muted">Falta activar el tipo de crédito: hay que correr <b>supabase/2026-12-15_tipos_credito.sql</b> en Supabase y volver a hacer la carga.</p></div>`;
@@ -1802,6 +1856,7 @@ function pintarHallazgos() {
     ${cajaTipos(eq)}
     ${cajaTiempos(eq)}
     ${cajaRechazos(eq)}
+    ${cajaDisponible(eq)}
     ${cajaGente(eq)}
     ${cajaHallazgos(eq)}
     ${cajaAcciones(eq).replace('<h3>Acciones</h3>', `<div class="fm-cab"><h3>Acciones y seguimiento</h3><span class="muted small">${puedeEditar(eq) ? '✎ Agregue todas las que necesiten' : ''}</span></div>`)}`;
@@ -1810,6 +1865,7 @@ function pintarHallazgos() {
   V.querySelectorAll('[data-tvista]').forEach((b) => (b.onclick = () => { S.tipoVista = b.dataset.tvista; pintar(); }));
   V.querySelectorAll('[data-tmvista]').forEach((b) => (b.onclick = () => { S.tmVista = b.dataset.tmvista; pintar(); }));
   V.querySelectorAll('[data-rcvista]').forEach((b) => (b.onclick = () => { S.rcVista = b.dataset.rcvista; pintar(); }));
+  V.querySelectorAll('[data-dpvista]').forEach((b) => (b.onclick = () => { S.dpVista = b.dataset.dpvista; pintar(); }));
   V.querySelectorAll('[data-hmodo]').forEach((b) => (b.onclick = () => { S.hallModo = b.dataset.hmodo; pintar(); }));
   const to = $('tipoOrd'); if (to) to.onchange = (e) => { S.tipoOrden = e.target.value; pintar(); };
   const f = $('fHall');

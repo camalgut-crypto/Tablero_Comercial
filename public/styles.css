@@ -497,3 +497,4 @@ ul.como-lee { margin: 0; padding-left: 0; list-style: none; display: flex; flex-
 .rc-reglas .bc > b { white-space: nowrap; text-align: right; }
 .rc-pct { font-size: 11.5px; font-weight: 600; color: var(--gris); margin-left: 6px; }
 .rc-t .rc-regla { min-width: 190px; }
+.tm-bar i.gris, .emb-ley i.tm.gris { background: #AEB4C0; }

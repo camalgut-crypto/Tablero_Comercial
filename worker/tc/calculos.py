@@ -164,11 +164,13 @@ def preparar(datos: dict, fecha_carga: date, asignaciones: dict | None = None,
             f"{'NO ESTÁ EN BITÁCORA' if pd.isna(estado.get(r.Index)) else estado.get(r.Index)}"
             for r in raros.itertuples()))
 
+    if datos.get("disponible_error"):
+        avisos.append(f"No se pudo leer el monto disponible del motor (uso del disponible sin datos): {datos['disponible_error']}")
     if datos.get("motor_error"):
         avisos.append(f"No se pudieron leer las reglas del motor (rechazos del mes sin detalle): {datos['motor_error']}")
     return dict(inicio=inicio, fin=fin, hasta=hasta, fecha_carga=fecha_carga, cal=cal, metas=me,
                 coloc=co, bitacora=bi, promotores=pr, meta_pais=meta_pais, avisos=avisos,
-                asignaciones=asignaciones, motor=datos.get("motor"))
+                asignaciones=asignaciones, motor=datos.get("motor"), disponible=datos.get("disponible"))
 
 
 # ---------------------------------------------------------------- jerarquía
@@ -345,6 +347,7 @@ def paquete(p: dict) -> dict:
         "tipos": filas(tipos, mes=iso(mes)),
         "tiempos": filas(tiempos(bi, cal, p["inicio"], p["fin"]), mes=iso(mes)),
         "rechazos": filas(rechazos(bm, p.get("motor"), p["fecha_carga"]), mes=iso(mes)),
+        "disponible": filas(uso_disponible(co, bi, p.get("disponible")), mes=iso(mes)),
     }
 
 
@@ -438,6 +441,41 @@ def rechazos(bm: pd.DataFrame, motor: pd.DataFrame | None, hoy: date) -> pd.Data
     t = pd.concat(partes, ignore_index=True)
     t["n"] = t.n.astype(int)
     t["monto"] = t.monto.round(2)
+    return t[cols]
+
+
+# Productos donde el monto disponible del motor es lo máximo que el asesor puede ofrecer (confirmado por el usuario
+# el 16-dic-2026). En pensionados, PYMES y moto el disponible no es el que se ocupa.
+DISP_TIPOS = ("ASALARIADO", "PERSONAL GOBIERNO")
+
+
+def tramo_uso(uso: float | None) -> str:
+    """Desembolso ÷ disponible -> tramo: completo (99% a 101%), t75 (75% a 99%), t50 (50% a 75%), t0 (menos de 50%),
+    mas (más que el disponible) o sd (sin dato del motor)."""
+    if uso is None or not np.isfinite(uso):
+        return "sd"
+    return "mas" if uso > 1.01 else "completo" if uso >= 0.99 else "t75" if uso >= 0.75 else "t50" if uso >= 0.5 else "t0"
+
+
+def uso_disponible(co: pd.DataFrame, bi: pd.DataFrame, disp: pd.DataFrame | None) -> pd.DataFrame:
+    """Créditos del CIT de Asalariado y Personal gobierno contra el monto disponible del motor (tabla tc_disponible).
+    Por equipo, persona, tipo y tramo de uso: n créditos, disponible, desembolso y disponible no usado (si quedó abajo)."""
+    cols = ["equipo", "nit", "promotor", "tipo", "tramo", "n", "disponible", "desembolso", "no_usado"]
+    c = co[(co.monto > 0) & co.tipo.isin(DISP_TIPOS)].copy()
+    if c.empty or disp is None:  # sin el motor no se puede comparar
+        return pd.DataFrame(columns=cols)
+    sol = bi.dropna(subset=["llave"]).drop_duplicates("llave").set_index("llave").Num_Solicitud
+    d = disp.assign(s=pd.to_numeric(disp.Solicitud, errors="coerce"), v=pd.to_numeric(disp.disponible, errors="coerce")).dropna(subset=["s"])
+    c["disp"] = pd.to_numeric(c.llave.map(sol), errors="coerce").map(d.drop_duplicates("s").set_index("s").v)
+    c.loc[~(c.disp > 0), "disp"] = np.nan  # 0 o negativo: no sirve para comparar
+    c["tramo"] = (c.monto / c.disp).map(lambda u: tramo_uso(None if pd.isna(u) else float(u)))
+    c["no_usado"] = (c.disp - c.monto).clip(lower=0).where(c.tramo.isin(["t75", "t50", "t0"]), 0)
+    c["nit"] = c.nit.replace("", "(sin nit)")
+    c["promotor"] = c.groupby("nit").promotor.transform("first")
+    t = (c.groupby(["equipo", "nit", "promotor", "tipo", "tramo"])
+         .agg(n=("monto", "size"), disponible=("disp", "sum"), desembolso=("monto", "sum"), no_usado=("no_usado", "sum")).reset_index())
+    t["n"] = t.n.astype(int)
+    t[["disponible", "desembolso", "no_usado"]] = t[["disponible", "desembolso", "no_usado"]].round(2)
     return t[cols]
 
 
