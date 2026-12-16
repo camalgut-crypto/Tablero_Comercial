@@ -205,7 +205,15 @@ Debe ser **compacta y entendible en 10 segundos**, también desde el celular.
 - lo que debería llevar a la fecha (% y monto);
 - el **compromiso de la semana**, destacado;
 - el cumplimiento de la semana anterior en una línea compacta, con el detalle en un desplegable;
-- las **3 acciones principales**, con su meta y su real.
+- las **3 acciones principales**, con su meta y su real;
+- una línea de ritmo: cuánto necesita por día hábil, el ritmo al que viene colocando y cuánto tiene que acelerar (con color).
+
+**¿Cuánto falta por día hábil?** Debajo de las tarjetas, mientras el mes no cierre: por canal, CDN, zona y total,
+
+- lo que falta para la meta del mes (C$ y créditos);
+- **necesita por día hábil** = lo que falta ÷ días hábiles que quedan;
+- **ritmo del mes** = lo colocado ÷ días hábiles transcurridos, y el ritmo de los últimos 5 días hábiles con datos;
+- **hay que acelerar** = necesita por día ÷ ritmo del mes − 1. Verde: el ritmo alcanza; amarillo: hasta 15% más rápido; rojo: más de 15%.
 
 Lo que **no** va en el marcador:
 

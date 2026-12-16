@@ -521,6 +521,7 @@ function pintarMarcador() {
   ${detSemAnt(ss)}
   ${sinZona.length ? `<div class="aviso-corp"><b>Corporativo sin zona:</b> ${sinZona.map((p) => `${esc(p.nombre)} (${fM(p.real)})`).join(', ')}. Suma al CDN y al total, pero a ninguna zona.${esAdmin() ? ' Asígnelo en Configuración.' : ''}</div>` : ''}
   <div class="tarjetas">${eqs.map((k) => tarjeta(k.eq, k.c)).join('')}</div>
+  ${cajaRitmo()}
   ${detalleMarcador()}`;
   $('vMarcador').innerHTML = h;
   $('vMarcador').querySelectorAll('[data-modo]').forEach((b) => (b.onclick = () => { S.modo = b.dataset.modo; pintar(); }));
@@ -529,6 +530,7 @@ function pintarMarcador() {
   const dsa = $('detSemAnt'); if (dsa) dsa.ontoggle = () => (S.semAntAbierta = dsa.open);
   $('vMarcador').querySelectorAll('[data-vista]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.vista = el.dataset.vista; pintar(); window.scrollTo(0, 0); }));
   $('vMarcador').querySelectorAll('[data-ficha]').forEach((el) => (el.onclick = (e) => { e.preventDefault(); S.ficha = el.dataset.ficha; S.vista = 'ficha'; pintar(); }));
+  $('vMarcador').querySelectorAll('[data-foto]').forEach((b) => (b.onclick = () => foto(b.dataset.foto, `Ritmo_${M.hasta}`)));
 }
 
 // ------------------------------------------------------------------ detalle del marcador (4 tablas)
@@ -788,6 +790,7 @@ function tarjeta(eq, k) {
       <div class="real">${fM(k.real)} <small>de ${fM(k.meta)}</small></div>
       ${medidor(k.real, k.meta, k.deberia, k.esperado)}
       <div class="linea muted"><span>Debería ${fM(k.deberia)} (${fP(k.esperado, 0)})</span>${dif(k.dif, fM)}</div>
+      ${k.porDia != null && k.falta && k.dhTrans ? `<div class="linea muted" title="Lo que falta ÷ días hábiles que quedan, contra lo colocado por día hábil hasta ahora${S.modo === 'semana' ? ' (en la semana)' : ''}"><span>Necesita ${fM(k.porDia)}/día · ritmo ${fM(k.real / k.dhTrans)}</span>${fAcel(k.real ? k.porDia / (k.real / k.dhTrans) - 1 : null)}</div>` : ''}
       ${S.modo !== 'semana' && S.MA ? `<div class="linea muted"><span>vs ${nomAnt()} (mismo corte: ${fM(S.MA.U[eq].real)})</span>${fVs(vsAnt(eq))}</div>` : ''}</div>
     <div class="t-medida"><div class="et">Volumen ${k.metaN ? sem(k.cumplN, k.esperado) : ''}</div>
       <div class="real">${fN(k.creditos)} <small>de ${k.metaN ? fN(k.metaN) : '—'} créditos</small></div>
@@ -806,6 +809,58 @@ function tarjeta(eq, k) {
       ${acc.length ? `<ol>${acc.map((a) => `<li>${esc(a.texto)} ${a.meta != null ? `<span class="muted">· meta ${fN(a.meta)} · real ${fN(a.real)}</span>` : ''} ${etqVenc(a.venc)}</li>`).join('')}</ol>` : '<div class="small muted">Sin acciones registradas</div>'}
     </div>
   </div>`;
+}
+
+// ---- ritmo: lo que hace falta por día hábil para la meta del mes contra lo que se viene colocando por día hábil
+const RITMO_ULT = 5; // días hábiles recientes para el "ritmo de los últimos días"
+function ritmoDe(eq) {
+  const M = S.M, x = M.U[eq], resta = M.dhMes - M.dhTrans;
+  const hab = M.cal.filter((c) => c.peso > 0 && c.fecha <= M.hasta), ult = hab.slice(-RITMO_ULT);
+  const pesoUlt = ult.reduce((a, c) => a + c.peso, 0), realUlt = ult.reduce((a, c) => a + (x.dias[c.fecha]?.real || 0), 0);
+  const faltaN = Math.max(x.metaN - x.creditos, 0);
+  const r = {
+    falta: x.falta, faltaN, resta,
+    nec: resta > 0 ? x.falta / resta : null, necN: resta > 0 && x.metaN ? faltaN / resta : null,
+    ritmo: M.dhTrans ? x.real / M.dhTrans : null, ritmoN: M.dhTrans ? x.creditos / M.dhTrans : null,
+    ult: pesoUlt ? realUlt / pesoUlt : null, diasUlt: ult.length,
+  };
+  r.acel = r.nec != null && r.ritmo ? r.nec / r.ritmo - 1 : null;  // cuánto más rápido que el ritmo del mes
+  return r;
+}
+// Color: verde si el ritmo actual alcanza; amarillo hasta 15% más rápido; rojo si hay que acelerar más
+const fAcel = (a) => (a == null ? '<span class="muted">—</span>'
+  : `<span class="etq ${a <= 0 ? 'ok' : a <= 0.15 ? 'warn' : 'bad'}">${a > 0 ? '+' : '−'}${fP(Math.abs(a), 0)}</span>`);
+function cajaRitmo() {
+  const M = S.M, T = ritmoDe(TOTAL);
+  if (M.mesCerrado || !(T.resta > 0)) return '';
+  const orden = [['Canales'], ...CANALES, ['Centros de negocio · Zona 1'], ...ZONAS['Zona 1'], 'Zona 1', ['Centros de negocio · Zona 2'], ...ZONAS['Zona 2'], 'Zona 2',
+    ['Corporativo y consolidados'], CORP, CDN, TOTAL];
+  const filas = orden.map((it) => {
+    if (Array.isArray(it)) return `<tr class="zona"><td colspan="6">${esc(it[0])}</td></tr>`;
+    const x = M.U[it];
+    if (!x || !(x.meta || x.real)) return '';
+    const r = ritmoDe(it), hoja = esHoja(it);
+    return `<tr class="${it === TOTAL ? 'tot' : hoja ? '' : 'sub'}"><td data-et="Equipo"><a href="#" data-ficha="${esc(it)}">${esc(lbl(it))}</a></td>
+      <td class="num" data-et="Falta para la meta">${x.meta ? (r.falta ? fC(r.falta) : '<span class="pos">meta cumplida</span>') : '—'}${r.faltaN ? ` <span class="muted small">· ${fN(r.faltaN)} cr.</span>` : ''}</td>
+      <td class="num" data-et="Necesita por día hábil"><b>${r.nec != null && x.meta ? fC(r.nec) : '—'}</b>${r.necN ? ` <span class="muted small">· ${fN1(r.necN)} cr.</span>` : ''}</td>
+      <td class="num" data-et="Ritmo del mes por día">${fC(r.ritmo)}${r.ritmoN ? ` <span class="muted small">· ${fN1(r.ritmoN)} cr.</span>` : ''}</td>
+      <td class="num" data-et="Últimos ${RITMO_ULT} días hábiles">${fC(r.ult)}</td>
+      <td class="num" data-et="Hay que acelerar">${x.meta && r.falta ? fAcel(r.acel) : '<span class="muted">—</span>'}</td></tr>`;
+  }).join('');
+  return `<div class="caja" id="mcRitmo"><div class="fm-cab"><h3>¿Cuánto falta por día hábil?</h3>
+      <div class="der"><span class="small muted">Quedan <b>${fN1(T.resta)}</b> días hábiles del mes (datos al ${fFecha(M.hasta)})</span>
+      <button type="button" class="btn lin mini" data-foto="mcRitmo" data-html2canvas-ignore title="Descargar como imagen">📷 Foto</button></div></div>
+    <div class="cat-tiles">
+      <div class="cat-t"><b>${fM(T.falta)}</b><span>Falta para la meta del país</span></div>
+      <div class="cat-t info"><b>${fM(T.nec)}</b><span>Necesitamos por día hábil${T.necN ? ` · ${fN(T.necN)} créditos` : ''}</span></div>
+      <div class="cat-t"><b>${fM(T.ritmo)}</b><span>Ritmo del mes por día hábil</span></div>
+      <div class="cat-t ${T.acel == null ? '' : T.acel <= 0 ? 'ok' : T.acel <= 0.15 ? 'warn' : 'bad'}"><b>${T.acel == null ? '—' : (T.acel > 0 ? '+' : '−') + fP(Math.abs(T.acel), 0)}</b><span>${T.acel > 0 ? 'Hay que colocar más rápido que el ritmo del mes' : 'El ritmo del mes alcanza para la meta'}</span></div>
+    </div>
+    <div class="tabla-wrap"><table class="t resp fm tdia"><thead><tr><th>Equipo</th><th class="num">Falta para la meta</th><th class="num">Necesita por día hábil</th>
+      <th class="num">Ritmo del mes por día</th><th class="num">Últimos ${RITMO_ULT} días hábiles</th><th class="num">Hay que acelerar</th></tr></thead><tbody>${filas}</tbody></table></div>
+    <p class="small muted">Necesita por día = lo que falta para la meta del mes ÷ días hábiles que quedan. Ritmo del mes = lo colocado ÷ días hábiles transcurridos (el sábado cuenta medio día).
+      Últimos ${RITMO_ULT} días: lo colocado por día hábil en los ${RITMO_ULT} días hábiles más recientes con datos, para ver si se está acelerando o frenando.
+      Hay que acelerar = cuánto más rápido que el ritmo del mes hay que colocar: <span class="etq ok">verde</span> el ritmo alcanza · <span class="etq warn">amarillo</span> hasta 15% más · <span class="etq bad">rojo</span> más de 15%.</p></div>`;
 }
 
 function tablaResumen(eqs) {
