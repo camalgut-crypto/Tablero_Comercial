@@ -142,7 +142,11 @@ def preparar(datos: dict, fecha_carga: date, asignaciones: dict | None = None,
     co["origen_equipo"] = co.origen_equipo.fillna("sin dato")
     co["promotor"] = co.nit.map(pr.nombre).fillna(co.llave.map(bi_llave.Promotor)).fillna("(sin promotor)")
     co["medio"] = co.llave.map(bi_llave.medio).fillna("SIN MEDIO")
-    co["tipo"] = co.llave.map(bi_llave.tipo).fillna("SIN TIPO")
+    # Tipo: de la bitácora del período; si el crédito no está ahí, de Genesis sin filtro de fecha (fuentes._tipos_fuera).
+    fuera = datos.get("tipos_fuera")
+    tipo_fuera = (_txt(fuera.Tipo_Credito).set_axis(fuera.llave) if fuera is not None and len(fuera)
+                  else pd.Series(dtype=object))
+    co["tipo"] = co.llave.map(bi_llave.tipo).fillna(co.llave.map(tipo_fuera)).fillna("SIN TIPO")
     rescatados = co[co.origen_equipo.isin(["tipo de promotor", "sucursal de origen", "sin dato"]) & (co.monto > 0)]
     if len(rescatados):
         avisos.append("Créditos sin canal en el CIT, ubicados por regla: " + "; ".join(

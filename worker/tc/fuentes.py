@@ -1,4 +1,5 @@
 """Corre las consultas SQL del período y devuelve DataFrames."""
+import re
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -20,7 +21,7 @@ def _texto(nombre: str, fecha_hoy: date | None) -> str:
 def leer(cfg: dict, fecha_hoy: date | None = None, cache: Path | None = None) -> dict[str, pd.DataFrame]:
     """fecha_hoy=None usa la fecha del servidor. cache: carpeta para guardar/reutilizar (solo pruebas)."""
     if cache and all((cache / f"{n}.pkl").exists() for n in CONSULTAS):
-        return {n: pd.read_pickle(cache / f"{n}.pkl") for n in CONSULTAS}
+        return {n: pd.read_pickle(cache / f"{n}.pkl") for n in CONSULTAS}  # sin tipos_fuera: no hace falta
     datos = {}
     with conectar(cfg) as cn:
         for n in CONSULTAS:
@@ -34,8 +35,40 @@ def leer(cfg: dict, fecha_hoy: date | None = None, cache: Path | None = None) ->
                 if df[c].map(lambda v: isinstance(v, Decimal)).any():
                     df[c] = pd.to_numeric(df[c].map(lambda v: float(v) if v is not None else None))
             datos[n] = df
+        datos["tipos_fuera"] = _tipos_fuera(cn, datos["colocacion"], datos["bitacora"])
     if cache:
         cache.mkdir(parents=True, exist_ok=True)
         for n, df in datos.items():
             df.to_pickle(cache / f"{n}.pkl")
     return datos
+
+
+def _llave(tipo_doc, numero) -> str:
+    return f"{str(tipo_doc).strip()}_{int(float(numero))}"
+
+
+def _tipos_fuera(cn, coloc: pd.DataFrame, bitacora: pd.DataFrame) -> pd.DataFrame:
+    """Tipo de crédito de los créditos del CIT que no vienen en la bitácora del período (p. ej. solicitud creada
+    meses antes y aún sin fecha de formalización en Genesis): se buscan en la vista sin filtro de fecha."""
+    en_bi = {_llave(c, n) for c, n in zip(bitacora.Comprobante, bitacora.Consecutivo)
+             if pd.notna(c) and pd.notna(n)}
+    faltan = sorted({(str(t).strip(), int(float(n))) for t, n in zip(coloc.tipo_doc, coloc.numero_doc)
+                     if str(t).strip() != "ZZZ" and _llave(t, n) not in en_bi})
+    faltan = [(t, n) for t, n in faltan if re.fullmatch(r"[A-Z0-9]{1,10}", t)]  # solo códigos de documento
+    if not faltan:
+        return pd.DataFrame(columns=["llave", "Tipo_Credito"])
+    donde = " OR ".join(f"(Comprobante = '{t}' AND Consecutivo = {n})" for t, n in faltan)
+    sql = f"""SET NOCOUNT ON;
+SELECT Comprobante, Consecutivo, Tipo_Credito, Fecha_creacion
+FROM [SRV-TORTUGUERO\\DATAWAREHOUSE].[GENESIS_REGIONAL].[dwh].[V_BIT_REGIONAL_COLOCACION_new]
+WHERE idpais = 2 AND ({donde});"""
+    cur = cn.cursor()
+    cur.execute(sql)
+    while cur.description is None and cur.nextset():
+        pass
+    df = pd.DataFrame.from_records([tuple(f) for f in cur.fetchall()], columns=[c[0] for c in cur.description])
+    if df.empty:
+        return pd.DataFrame(columns=["llave", "Tipo_Credito"])
+    df["llave"] = [_llave(c, n) for c, n in zip(df.Comprobante, df.Consecutivo)]
+    df = df.sort_values("Fecha_creacion").drop_duplicates("llave", keep="last")  # la solicitud más reciente
+    return df[["llave", "Tipo_Credito"]]
