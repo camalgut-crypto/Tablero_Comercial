@@ -2501,8 +2501,8 @@ function conectarVivo(f, eqSel) {
   if (!b || !V?.filas) return;
   b.onclick = async () => {
     const pct = V.meta?.hist?.pct ?? 0, meta = (e) => S.M.U[e]?.dias[f]?.meta || 0;
-    const lin = (e) => { const o = sumaVivo(V.filas, e), p = o.form + o.apr * pct, md = meta(e);
-      return `• ${nom(e)}: ${fC(o.form)} (${o.formN})${md ? ` · proy ${fC(p)} = ${fP(p / md, 0)} de la meta` : ''}${o.aprN + o.motorN ? ` · aprobado s/f ${fC(o.apr + o.motor)}` : ''}`; };
+    const lin = (e) => { const o = sumaVivo(V.filas, e), p = o.form + o.apr * pct, md = meta(e), ok_ = entraEn(e), ai = sumaAI(V.filas.filter((r) => ok_(r.eq, r.nit)));
+      return `• ${nom(e)}: ${fC(o.form)} (${o.formN})${ai.n ? ` · aprob. informa ${fC(ai.m)} (${ai.n})` : ''}${md ? ` · proy ${fC(p)} = ${fP(p / md, 0)} de la meta` : ''}${o.aprN + o.motorN ? ` · aprobado s/f ${fC(o.apr + o.motor)}` : ''}`; };
     const o = sumaVivo(V.filas, eqSel), md = meta(eqSel), p = o.form + o.apr * pct;
     const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
     const det = eqSel === TOTAL ? `\n\nCanales\n${CANALES.map(lin).join('\n')}\n\n` + Object.keys(ZONAS).map((z) => `${z}\n${ZONAS[z].map(lin).join('\n')}`).join('\n\n') + `\n\n${lin(CORP)}` : '';
