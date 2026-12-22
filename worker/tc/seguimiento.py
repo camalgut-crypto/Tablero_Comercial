@@ -135,7 +135,8 @@ def grupo(fila, hoy: date) -> str:
 
 
 def pct_historico(hist: pd.DataFrame, hoy: date, dias: int = 20) -> dict:
-    """% del monto aprobado que se formaliza el mismo día, últimos `dias` días hábiles (lunes a sábado)."""
+    """% del monto aprobado que se coloca el mismo día (formalizado en Genesis o ya en el CIT con fecha de ese día,
+    p. ej. APROBADO INFORMA), últimos `dias` días hábiles (lunes a sábado). sql/seg_historico.sql"""
     if hist is None or hist.empty:
         return {"pct": None, "dias": 0}
     h = hist.copy()
@@ -144,7 +145,10 @@ def pct_historico(hist: pd.DataFrame, hoy: date, dias: int = 20) -> dict:
     apr, mismo = float(h.monto_aprobado.sum()), float(h.monto_mismo_dia.sum())
     return {"pct": round(mismo / apr, 4) if apr else None, "dias": int(len(h)),
             "desde": h.dia.min().isoformat() if len(h) else None, "hasta": h.dia.max().isoformat() if len(h) else None,
-            "pct_n": round(float(h.formalizadas_mismo_dia.sum()) / float(h.aprobadas.sum()), 4) if h.aprobadas.sum() else None}
+            "pct_n": round(float((h.colocadas_mismo_dia if "colocadas_mismo_dia" in h else h.formalizadas_mismo_dia).sum())
+                           / float(h.aprobadas.sum()), 4) if h.aprobadas.sum() else None,
+            # referencia: solo lo que pasó a formalizado el mismo día (el cálculo anterior)
+            "pct_form": round(float(h.monto_form_mismo_dia.sum()) / apr, 4) if apr and "monto_form_mismo_dia" in h else None}
 
 
 def _equipo(b: pd.DataFrame, pr: pd.DataFrame) -> pd.Series:
