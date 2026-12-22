@@ -2638,8 +2638,9 @@ function pintarSeguimiento() {
   const br = $('sRes');
   if (br) br.onclick = async () => {
     const lin = (e) => { const s = sumaDia(f, e), r = real(e), rc = s.n ? realComp(f, e) : null;
-      return `• ${nom(e)}: ${fC(r)}${meta(e) ? ` (${fP(r / meta(e), 0)} de la meta)` : ''}${s.n ? ` · comprometió ${fC(s.monto)} → ${fP(rc / s.monto, 0)}` : ''}`; };
-    const txt = `📊 Seguimiento del día · ${NDIA[dia(f)].toLowerCase()} ${ddmm(f)}\nTotal: ${fC(rT)}${mT ? ` (${fP(rT / mT)} de la meta del día ${fC(mT)})` : ''}${sT.n ? `\nCompromiso: ${fC(sT.monto)} · cumplido ${fP(rcT / sT.monto)}` : ''}\nAsesores que colocaron: ${colocaron(T)} de ${hcDe(T)}\n\n`
+      const ai = aiDe(e);
+      return `• ${nom(e)}: ${fC(r)}${meta(e) ? ` (${fP(r / meta(e), 0)} de la meta)` : ''}${ai?.n ? ` · de eso aprob. informa ${fC(ai.m)} (${ai.n})` : ''}${s.n ? ` · comprometió ${fC(s.monto)} → ${fP(rc / s.monto, 0)}` : ''}`; };
+    const txt = `📊 Seguimiento del día · ${NDIA[dia(f)].toLowerCase()} ${ddmm(f)}\nTotal: ${fC(rT)}${mT ? ` (${fP(rT / mT)} de la meta del día ${fC(mT)})` : ''}${aiDe(T)?.n ? `\nDe eso, aprobado informa: ${fC(aiDe(T).m)} (${aiDe(T).n}) · falta pasarlo a formalizado` : ''}${sT.n ? `\nCompromiso: ${fC(sT.monto)} · cumplido ${fP(rcT / sT.monto)}` : ''}\nAsesores que colocaron: ${colocaron(T)} de ${hcDe(T)}\n\n`
       + `Canales\n${CANALES.map(lin).join('\n')}\n\n` + Object.keys(ZONAS).map((z) => `${z} — ${fC(real(z))}\n${ZONAS[z].map(lin).join('\n')}`).join('\n\n') + `\n\n${lin(CORP)}`;
     try { await navigator.clipboard.writeText(txt); toast('Resumen copiado: péguelo en WhatsApp'); } catch { toast('No se pudo copiar'); }
   };
