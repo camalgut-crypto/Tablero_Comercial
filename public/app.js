@@ -2139,13 +2139,15 @@ async function cargarVivo(f) {
   if (Array.isArray(H) && V?.filas) { const i = H.findIndex((d) => d.fecha === f), d = { fecha: f, actualizado: V.actualizado, filas: V.filas }; if (i < 0) H.push(d); else H[i] = d; }
   if (S.vista === 'seguimiento') pintar();
 }
+// Proyección de cierre: formalizado + aprobado informa (obligación ya creada: entra completo) + el resto del aprobado × % histórico
+const proyVivo = (o, pct) => o.form + o.ai + (o.apr - o.ai) * pct;
 function sumaVivo(filas, eq) {
-  const ok_ = entraEn(eq), o = { form: 0, formN: 0, apr: 0, aprN: 0, motor: 0, motorN: 0, pre: 0, ana: 0, tud: 0, rech: 0, resc: 0, manchas: 0, n: 0 };
+  const ok_ = entraEn(eq), o = { form: 0, formN: 0, apr: 0, aprN: 0, ai: 0, aiN: 0, motor: 0, motorN: 0, pre: 0, ana: 0, tud: 0, rech: 0, resc: 0, manchas: 0, n: 0 };
   for (const r of filas) {
     if (!ok_(r.eq, r.nit)) continue;
     o.n++;
     if (r.g === 'form') { o.form += +r.m; o.formN++; }
-    else if (r.g === 'apr') { o.apr += +r.m; o.aprN++; }
+    else if (r.g === 'apr') { o.apr += +r.m; o.aprN++; if (esAI(r)) { o.ai += +r.m; o.aiN++; } }
     else if (r.g === 'motor') { o.motor += +r.m; o.motorN++; }
     else if (r.g in o) o[r.g]++;
     if (r.g === 'rech' && r.cat === 'resc') o.resc++;
@@ -2348,14 +2350,14 @@ function cajaVivo(f, eqSel) {
   const M = S.M, filas = V.filas || [], H = V.meta?.hist || {}, pct = H.pct ?? 0;
   const meta = (e) => M.U[e]?.dias[f]?.meta || 0;
   const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
-  const proy = (o) => o.form + o.apr * pct, maxi = (o) => o.form + o.apr + o.motor;
+  const proy = (o) => proyVivo(o, pct), maxi = (o) => o.form + o.apr + o.motor;
   const nomSel = eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel);
   // barra de avance: formalizado (sólido), proyección (claro) y máximo (marca), contra la meta del día
   const avance = (o, md, grande) => {
     if (!md) return '<span class="muted small">sin meta</span>';
     const tope = Math.max(md, maxi(o)) * (grande ? 1.04 : 1), w = (v) => Math.min(100, (v / tope) * 100).toFixed(1);
-    return `<div class="av${grande ? ' grande' : ''}" title="Formalizado ${fC(o.form)} · proyección ${fC(proy(o))} · máximo ${fC(maxi(o))} · meta ${fC(md)}">
-      <i class="av-p" style="width:${w(proy(o))}%"></i><i class="av-f" style="width:${w(o.form)}%"></i>
+    return `<div class="av${grande ? ' grande' : ''}" title="Formalizado ${fC(o.form)}${o.ai ? ` · aprobado informa ${fC(o.ai)}` : ''} · proyección ${fC(proy(o))} · máximo ${fC(maxi(o))} · meta ${fC(md)}">
+      <i class="av-p" style="width:${w(proy(o))}%"></i>${o.ai ? `<i class="av-i" style="width:${w(o.form + o.ai)}%"></i>` : ''}<i class="av-f" style="width:${w(o.form)}%"></i>
       <b class="av-m" style="left:${w(md)}%"></b>${maxi(o) > proy(o) ? `<b class="av-x" style="left:${w(maxi(o))}%"></b>` : ''}</div>`;
   };
   const conComp = hojas(TOTAL).some((h) => cdDe(f, h)?.monto != null);
@@ -2426,8 +2428,8 @@ function cajaVivo(f, eqSel) {
           <div><div class="et">Meta del día</div><div class="cifra mt">${mT ? fM(mT) : '—'}</div><div class="small muted">${sT.n ? `comprometido ${fM(sT.monto)}` : 'sin compromiso cargado'}</div></div>
         </div>
         ${avance(T, mT, true)}
-        <div class="av-ley"><span><i class="av-f"></i>Formalizado</span><span><i class="av-p"></i>Proyección</span><span><b class="av-m"></b>Meta</span><span><b class="av-x"></b>Máximo ${fM(maxi(T))}</span></div>
-        <details class="como"><summary>¿Cómo se calcula?</summary><p class="small muted">Según la bitácora de Genesis, cada 30 minutos de 7:00 a 19:00. <b>Proyección</b> = formalizado + aprobado sin formalizar × ${fP(pct, 0)}, que es lo que se formalizó el mismo día de lo aprobado en los últimos ${H.dias || 0} días hábiles${H.desde ? ` (${fFecha(H.desde)} a ${fFecha(H.hasta)})` : ''}. <b>Máximo</b>: si se formaliza todo lo aprobado, incluso lo aprobado solo por el motor. La cifra oficial es la del CIT en la carga de mañana.</p></details>
+        <div class="av-ley"><span><i class="av-f"></i>Formalizado</span><span><i class="av-i"></i>Aprobado informa</span><span><i class="av-p"></i>Proyección</span><span><b class="av-m"></b>Meta</span><span><b class="av-x"></b>Máximo ${fM(maxi(T))}</span></div>
+        <details class="como"><summary>¿Cómo se calcula?</summary><p class="small muted">Según la bitácora de Genesis, cada 30 minutos de 7:00 a 19:00. <b>Proyección</b> = formalizado + aprobado informa (la obligación ya está creada, entra completo) + el resto del aprobado sin formalizar × ${fP(pct, 0)}, que es lo que se formalizó el mismo día de lo aprobado en los últimos ${H.dias || 0} días hábiles${H.desde ? ` (${fFecha(H.desde)} a ${fFecha(H.hasta)})` : ''}. <b>Máximo</b>: si se formaliza todo lo aprobado, incluso lo aprobado solo por el motor. La cifra oficial es la del CIT en la carga de mañana.</p></details>
       </div>
       <div class="vh-emb"><div class="et">Las ${fN(T.n)} solicitudes del día</div>${embudo}
         <div class="vh-mini">
@@ -2525,9 +2527,9 @@ function conectarVivo(f, eqSel) {
   if (!b || !V?.filas) return;
   b.onclick = async () => {
     const pct = V.meta?.hist?.pct ?? 0, meta = (e) => S.M.U[e]?.dias[f]?.meta || 0;
-    const lin = (e) => { const o = sumaVivo(V.filas, e), p = o.form + o.apr * pct, md = meta(e), ok_ = entraEn(e), ai = sumaAI(V.filas.filter((r) => ok_(r.eq, r.nit)));
+    const lin = (e) => { const o = sumaVivo(V.filas, e), p = proyVivo(o, pct), md = meta(e), ok_ = entraEn(e), ai = sumaAI(V.filas.filter((r) => ok_(r.eq, r.nit)));
       return `• ${nom(e)}: ${fC(o.form)} (${o.formN})${ai.n ? ` · aprob. informa ${fC(ai.m)} (${ai.n})` : ''}${md ? ` · proy ${fC(p)} = ${fP(p / md, 0)} de la meta` : ''}${o.aprN + o.motorN ? ` · aprobado s/f ${fC(o.apr + o.motor)}` : ''}`; };
-    const o = sumaVivo(V.filas, eqSel), md = meta(eqSel), p = o.form + o.apr * pct;
+    const o = sumaVivo(V.filas, eqSel), md = meta(eqSel), p = proyVivo(o, pct);
     const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
     const det = eqSel === TOTAL ? `\n\nCanales\n${CANALES.map(lin).join('\n')}\n\n` + Object.keys(ZONAS).map((z) => `${z}\n${ZONAS[z].map(lin).join('\n')}`).join('\n\n') + `\n\n${lin(CORP)}` : '';
     const txt = `⏱️ Avance del día · ${NDIA[dia(f)].toLowerCase()} ${ddmm(f)} · ${hora}\n${eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel)}: formalizado ${fC(o.form)} (${o.formN} créditos)${md ? ` · meta ${fC(md)}` : ''}\n`

@@ -430,6 +430,7 @@ td.ai-c { color: var(--ai); }
 .av.grande { height: 22px; border-radius: 6px; }
 .av i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; }
 .av-f { background: var(--verde); } .av-p { background: var(--av-p); }
+.av-i { background: rgba(75, 157, 69, .62); }
 .av b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; }
 .av-m { background: var(--navy); } [data-tema="oscuro"] .av-m { background: #fff; }
 .av-x { border-left: 2px dashed var(--gris); width: 0 !important; background: none; }
