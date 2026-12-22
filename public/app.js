@@ -2401,9 +2401,9 @@ function cajaVivo(f, eqSel) {
   const A = {};
   for (const r of mias) {
     if (!r.prom || r.prom.startsWith('(')) continue;
-    const a = (A[r.nit || r.prom] ||= { nombre: r.prom, eq: r.eq, n: 0, form: 0, formN: 0, apr: 0, aprN: 0, ana: 0, tud: 0, rech: 0, resc: 0 });
+    const a = (A[r.nit || r.prom] ||= { nombre: r.prom, eq: r.eq, n: 0, form: 0, formN: 0, apr: 0, aprN: 0, ai: 0, aiN: 0, ana: 0, tud: 0, rech: 0, resc: 0 });
     a.n++;
-    if (r.g === 'form') { a.form += +r.m; a.formN++; } else if (r.g === 'apr' || r.g === 'motor') { a.apr += +r.m; a.aprN++; }
+    if (r.g === 'form') { a.form += +r.m; a.formN++; } else if (r.g === 'apr' || r.g === 'motor') { a.apr += +r.m; a.aprN++; if (esAI(r)) { a.ai += +r.m; a.aiN++; } }
     else if (r.g === 'pre' || r.g === 'ana') a.ana++; else if (r.g === 'tud') a.tud++;
     else if (r.g === 'rech') { a.rech++; if (r.cat === 'resc' || r.cat === 'manchas') a.resc++; }
   }
@@ -2461,9 +2461,10 @@ function cajaVivo(f, eqSel) {
       ${mult.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${asesor(r)}</td>${colEq(r)}<td data-et="Reglas" class="small">${esc((r.reglas || []).join(' · '))}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
   </div>
   <div class="caja"><div class="fm-cab"><h3>Por asesor hoy · ${esc(nomSel)}</h3><span class="muted small">asesores con solicitudes asignadas</span></div>
-    ${ases.length ? `<div class="tabla-wrap corta"><table class="t resp tdia"><thead><tr><th>Asesor</th>${thEq}<th class="num">Solicitudes</th><th class="num">Formalizado · #</th><th class="num">Aprobado s/f · #</th><th class="num">En análisis</th><th class="num">TUD</th><th class="num">Rechazos</th></tr></thead><tbody>
+    ${ases.length ? `<div class="tabla-wrap corta"><table class="t resp tdia"><thead><tr><th>Asesor</th>${thEq}<th class="num">Solicitudes</th><th class="num">Formalizado · #</th><th class="num" title="Solicitudes del día en APROBADO INFORMA (parte del aprobado s/f)">Aprob. informa · #</th><th class="num">Aprobado s/f · #</th><th class="num">En análisis</th><th class="num">TUD</th><th class="num">Rechazos</th></tr></thead><tbody>
       ${ases.map((a) => `<tr><td data-et="Asesor">${esc(a.nombre)}</td>${colEq(a)}<td class="num" data-et="Solicitudes">${fN(a.n)}</td>
         <td class="num" data-et="Formalizado">${a.formN ? `<b>${fC(a.form)}</b> <span class="muted small">· ${a.formN}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="num ai-c" data-et="Aprobado informa">${a.aiN ? `${fC(a.ai)} <span class="muted small">· ${a.aiN}</span>` : '<span class="muted">—</span>'}</td>
         <td class="num" data-et="Aprobado sin formalizar">${a.aprN ? `${fC(a.apr)} <span class="muted small">· ${a.aprN}</span>` : '<span class="muted">—</span>'}</td>
         <td class="num" data-et="En análisis">${a.ana || '<span class="muted">—</span>'}</td><td class="num" data-et="TUD">${a.tud || '<span class="muted">—</span>'}</td>
         <td class="num" data-et="Rechazos">${a.rech || '<span class="muted">—</span>'}${a.resc ? ` <span class="etq ok" title="Rescatables">${a.resc}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Sin solicitudes asignadas hoy.</p>'}
