@@ -2548,17 +2548,21 @@ function pintarSeguimiento() {
   const f = S.seg.f, conReal = f <= M.hasta, F = S.seg;
   if (S.vivo?.[f] === undefined) cargarVivo(f);
   const hayVivo = !!S.vivo?.[f]?.filas;
+  // aprobado informa del día según su último corte en vivo (ya va incluido en el real del CIT)
+  const aiDe = (e) => { const L = S.vivo?.[f]?.filas; if (!L) return null; const ok_ = entraEn(e); return sumaAI(L.filter((r) => ok_(r.eq, r.nit))); };
   const real = (e) => (conReal ? M.U[e]?.dias[f]?.real || 0 : null), cred = (e) => (conReal ? M.U[e]?.dias[f]?.creditos || 0 : null);
   const meta = (e) => M.U[e]?.dias[f]?.meta || 0;
   const colocaron = (e) => { const ok_ = entraEn(e), n = new Set(); for (const r of S.D.ases) if (r.fecha === f && +r.real > 0 && ok_(r.equipo, r.nit)) n.add(r.nit); return n.size; };
   const orden = [['Canales'], ...CANALES, ['Centros de negocio · Zona 1'], ...ZONAS['Zona 1'], 'Zona 1', ['Centros de negocio · Zona 2'], ...ZONAS['Zona 2'], 'Zona 2',
     ['Corporativo y consolidados'], CORP, CDN, TOTAL];
   const filas = orden.map((it) => {
-    if (Array.isArray(it)) return `<tr class="zona"><td colspan="9">${esc(it[0])}</td></tr>`;
+    if (Array.isArray(it)) return `<tr class="zona"><td colspan="10">${esc(it[0])}</td></tr>`;
+    const ai = aiDe(it);
     const s = sumaDia(f, it), rc = s.n && conReal ? realComp(f, it) : null, md = meta(it), rd = real(it), hoja = esHoja(it), r = hoja ? cdDe(f, it) : null;
     return `<tr class="${it === TOTAL ? 'tot' : hoja ? '' : 'sub'}"><td data-et="Grupo"><a href="#" data-seq="${esc(it)}">${esc(it in ZONAS ? 'Total ' + it : lbl(it))}</a></td>
       <td class="num" data-et="Meta del día">${md ? fC(md) : '—'}</td>
       <td class="num" data-et="Real del día">${rd != null ? `<b>${fC(rd)}</b>` : '<span class="muted">pendiente</span>'}</td>
+      <td class="num ai-c" data-et="Aprob. informa">${ai?.n ? `${fC(ai.m)} <span class="muted small">· ${ai.n}</span>` : '<span class="muted">—</span>'}</td>
       <td class="num" data-et="Créditos">${rd != null ? fN(cred(it)) : '—'}</td>
       <td class="num" data-et="% vs meta">${rd != null && md ? sem(rd / md, 1) : '—'}</td>
       <td class="num c" data-et="Compromiso">${s.n ? fC(s.monto) : '<span class="muted">sin compromiso</span>'}${!hoja && s.n ? ` <span class="muted small">${s.n}/${s.de}</span>` : ''}</td>
@@ -2612,9 +2616,9 @@ function pintarSeguimiento() {
     <div class="caja" id="segTabla"><div class="fm-cab"><h3>Cómo cerró el día por equipo — ${NDIA[dia(f)]} ${ddmm(f)}</h3>
       <div class="der"><span class="muted small">Toque un equipo para ver a su gente abajo</span>
       <button type="button" class="btn lin mini" data-foto="segTabla" data-html2canvas-ignore title="Descargar esta tabla como imagen">📷 Foto</button></div></div>
-      <div class="tabla-wrap"><table class="t resp fm tdia"><thead><tr><th>Grupo</th><th class="num">Meta del día</th><th class="num">Real del día</th><th class="num">Créditos</th><th class="num">% vs meta</th>
+      <div class="tabla-wrap"><table class="t resp fm tdia"><thead><tr><th>Grupo</th><th class="num">Meta del día</th><th class="num">Real del día</th><th class="num" title="Aprobado informa del día según el último corte en vivo: ya va incluido en el real del CIT">De eso, aprob. informa · #</th><th class="num">Créditos</th><th class="num">% vs meta</th>
         <th class="num c">Compromiso</th><th class="num c">% del compromiso</th><th class="num">Asesores que colocaron</th><th>¿De dónde salía el compromiso?</th></tr></thead><tbody>${filas}</tbody></table></div>
-      <p class="small muted">% del compromiso: en zonas y totales solo cuenta a los equipos que se comprometieron. Asesores que colocaron: personas distintas con al menos un desembolso ese día; HC: asesores con meta en el PPTO del mes (pueden colocar personas sin meta, como Corporativo o ingresos nuevos).</p></div>
+      <p class="small muted">De eso, aprob. informa: solicitudes del día que quedaron en APROBADO INFORMA en el último corte en vivo (la obligación ya está creada, por eso el CIT ya las cuenta en el real; falta pasarlas a formalizado en Genesis). % del compromiso: en zonas y totales solo cuenta a los equipos que se comprometieron. Asesores que colocaron: personas distintas con al menos un desembolso ese día; HC: asesores con meta en el PPTO del mes (pueden colocar personas sin meta, como Corporativo o ingresos nuevos).</p></div>
     <div class="caja"><div class="fm-cab"><h3>La gente del día</h3><label class="mc-sel">Equipo <select id="sEq">${opt}</select></label></div>
       <div class="dos"><div><h4>Colocaron (${si.length})</h4><div class="tabla-wrap">${tSi}</div></div>
         <div><h4>No colocaron (${no.length})</h4><div class="tabla-wrap">${tNo}</div></div></div>
