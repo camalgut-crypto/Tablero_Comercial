@@ -169,6 +169,7 @@ $('btnActualizar').onclick = async () => {
       const e = ok(await sb.from('tc_actualizaciones').select('estado,mensaje').eq('id', id).single());
       if (e.estado === 'ok') {
         if (S.vivo) S.vivo = {};
+        S.aiHist = {};
         await cargar(); avisoAct(''); toast(`Datos actualizados${e.mensaje ? ': ' + e.mensaje : ''}`, 5000); break;
       }
       if (e.estado === 'error') { avisoAct(`La actualización falló: ${e.mensaje || ''}`, true); break; }
@@ -2133,6 +2134,9 @@ async function cargarVivo(f) {
     const r = await sb.from('tc_seguimiento').select('*').eq('fecha', f).maybeSingle();
     S.vivo[f] = r.error ? { error: r.error.message } : r.data || false;
   } catch (err) { S.vivo[f] = { error: errMsg(err) }; }
+  // el histórico de aprobado informa toma este corte para su día
+  const H = S.aiHist?.[f.slice(0, 7)], V = S.vivo[f];
+  if (Array.isArray(H) && V?.filas) { const i = H.findIndex((d) => d.fecha === f), d = { fecha: f, actualizado: V.actualizado, filas: V.filas }; if (i < 0) H.push(d); else H[i] = d; }
   if (S.vista === 'seguimiento') pintar();
 }
 function sumaVivo(filas, eq) {
@@ -2277,6 +2281,64 @@ function conectarPorForm(V, eqSel) {
     try { await navigator.clipboard.writeText(txt); toast('Lista copiada: péguela en WhatsApp'); } catch { toast('No se pudo copiar'); }
   };
 }
+// ---- aprobado informa por día: cada día queda como cerró en su último corte en vivo (tc_seguimiento)
+const esAI = (r) => r.g === 'apr' && /INFORMA/.test(r.est || '');
+function sumaAI(lista) {
+  const o = { m: 0, n: 0 };
+  for (const r of lista) if (esAI(r)) { o.m += +r.m; o.n++; }
+  return o;
+}
+async function cargarAIHist(mes) {
+  S.aiHist ||= {};
+  if (mes in S.aiHist) return;
+  S.aiHist[mes] = null;
+  const [y, m] = mes.split('-').map(Number), fin = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+  try {
+    const r = await sb.from('tc_seguimiento').select('fecha,actualizado,filas').gte('fecha', `${mes}-01`).lt('fecha', fin).order('fecha');
+    S.aiHist[mes] = r.error ? { error: r.error.message } : r.data || [];
+  } catch (err) { S.aiHist[mes] = { error: errMsg(err) }; }
+  if (S.vista === 'seguimiento') pintar();
+}
+// días del mes hasta f; el día f toma el corte en vivo que está en pantalla (el más reciente)
+function diasAI(f) {
+  const H = S.aiHist?.[f.slice(0, 7)];
+  if (!Array.isArray(H)) return [];
+  const L = H.filter((d) => d.fecha <= f && d.fecha !== f), V = S.vivo?.[f];
+  if (V?.filas) L.push({ fecha: f, actualizado: V.actualizado, filas: V.filas });
+  else { const d = H.find((x) => x.fecha === f); if (d) L.push(d); }
+  return L.sort((a, b) => b.fecha.localeCompare(a.fecha));
+}
+function cajaAIHist(f, eqSel) {
+  const mes = f.slice(0, 7), H = S.aiHist?.[mes];
+  if (H === undefined) { cargarAIHist(mes); return ''; }
+  if (H === null) return '<div class="caja"><p class="muted small">Leyendo el aprobado informa por día…</p></div>';
+  if (H.error) return `<div class="aviso-dia">No se pudo leer el aprobado informa por día: ${esc(H.error)}</div>`;
+  const ok_ = entraEn(eqSel), nomSel = eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel), hoy = hoyManagua();
+  const meta = (d) => S.M.U[eqSel]?.dias[d]?.meta || 0;
+  const hora = (t) => (t ? new Date(t).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' }) : '');
+  const D = diasAI(f).map((d) => {
+    const mias = d.filas.filter((r) => ok_(r.eq, r.nit)), ai = sumaAI(mias), fo = { m: 0, n: 0 };
+    for (const r of mias) if (r.g === 'form') { fo.m += +r.m; fo.n++; }
+    return { fecha: d.fecha, ai, fo, md: meta(d.fecha), hora: hora(d.actualizado) };
+  });
+  if (!D.length) return '';
+  const tot = D.reduce((a, d) => ({ ai: a.ai + d.ai.m, aiN: a.aiN + d.ai.n, fo: a.fo + d.fo.m, foN: a.foN + d.fo.n, md: a.md + d.md }), { ai: 0, aiN: 0, fo: 0, foN: 0, md: 0 });
+  const celda = (m, n) => (n ? `${fC(m)} <span class="muted small">· ${n}</span>` : '<span class="muted">—</span>');
+  return `<div class="caja" id="segAI"><div class="fm-cab"><h3>Aprobado informa por día · ${esc(nomSel)}</h3>
+    <div class="der"><span class="small muted">cada día como quedó en su último corte</span>
+    ${tot.aiN ? '<button type="button" class="btn lin mini" id="sAIX" data-html2canvas-ignore title="Descargar el detalle del mes en Excel">⬇ Excel</button>' : ''}
+    <button type="button" class="btn lin mini" data-foto="segAI" data-html2canvas-ignore title="Descargar como imagen">📷 Foto</button></div></div>
+    <div class="tabla-wrap corta"><table class="t resp tdia"><thead><tr><th>Día</th><th class="num">Aprobado informa · #</th><th class="num">Formalizado · #</th>
+      <th class="num">Formalizado + informa</th><th class="num">Meta del día</th><th class="num">% de la meta</th><th class="num">Último corte</th></tr></thead><tbody>
+    ${D.map((d) => `<tr class="${d.fecha === f ? 'sel' : ''}"><td data-et="Día">${NDIA[dia(d.fecha)]} ${ddmm(d.fecha)}${d.fecha === hoy ? ' <span class="etq info">hoy, en curso</span>' : ''}</td>
+      <td class="num ai-c" data-et="Aprobado informa">${celda(d.ai.m, d.ai.n)}</td><td class="num" data-et="Formalizado">${celda(d.fo.m, d.fo.n)}</td>
+      <td class="num" data-et="Formalizado + informa"><b>${fC(d.fo.m + d.ai.m)}</b></td><td class="num" data-et="Meta del día">${d.md ? fC(d.md) : '—'}</td>
+      <td class="num" data-et="% de la meta">${d.md ? sem((d.fo.m + d.ai.m) / d.md, 1) : '—'}</td><td class="num small muted" data-et="Último corte">${esc(d.hora)}</td></tr>`).join('')}
+    <tr class="tot"><td data-et="Día">Mes al ${ddmm(f)}</td><td class="num ai-c" data-et="Aprobado informa">${celda(tot.ai, tot.aiN)}</td><td class="num" data-et="Formalizado">${celda(tot.fo, tot.foN)}</td>
+      <td class="num" data-et="Formalizado + informa"><b>${fC(tot.fo + tot.ai)}</b></td><td class="num" data-et="Meta del día">${tot.md ? fC(tot.md) : '—'}</td>
+      <td class="num" data-et="% de la meta">${tot.md ? sem((tot.fo + tot.ai) / tot.md, 1) : '—'}</td><td></td></tr></tbody></table></div>
+    <p class="small muted">Aprobado informa = solicitudes del día en estado APROBADO INFORMA: la obligación ya está creada, pero falta pasarla a formalizado en Genesis. Al día siguiente aparecen en la colocación del CIT. Solo hay datos de los días con corte en vivo.</p></div>`;
+}
 function cajaVivo(f, eqSel) {
   const V = S.vivo?.[f];
   if (V === undefined || V === null) return f === hoyManagua() ? '<div class="caja"><p class="muted small">Leyendo el avance en vivo…</p></div>' : '';
@@ -2316,8 +2378,8 @@ function cajaVivo(f, eqSel) {
   // equipo elegido
   const ok_ = entraEn(eqSel), mias = filas.filter((r) => ok_(r.eq, r.nit)), T = sumaVivo(filas, eqSel), mT = meta(eqSel), sT = sumaDia(f, eqSel);
   const varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel);
-  // aprobado informa: ya colocados en el CIT sin pasar a formalizado (meta.porform)
-  const PFv = V.meta?.porform, aiT = Array.isArray(PFv) ? sumaPF(PFv.filter((r) => ok_(r.eq, r.nit))) : null;
+  // aprobado informa del día: solicitudes del día en estado APROBADO INFORMA (obligación creada, falta pasarla a formalizado)
+  const aiT = sumaAI(mias);
   // embudo del día: en qué estado están las solicitudes del día
   const EMB = [['form', 'Formalizadas', T.formN], ['apr', 'Aprobadas sin formalizar', T.aprN + T.motorN], ['ana', 'En análisis', T.pre + T.ana], ['tud', 'TUD', T.tud], ['rech', 'Rechazadas', T.rech]];
   const nEmb = EMB.reduce((a, x) => a + x[2], 0) || 1;
@@ -2357,7 +2419,7 @@ function cajaVivo(f, eqSel) {
       <div class="vh-av">
         <div class="vh-cifras${aiT ? ' c4' : ''}">
           <div><div class="et">Formalizado</div><div class="cifra">${fM(T.form)}</div><div class="small muted">${fN(T.formN)} créditos${mT ? ` · ${fP(T.form / mT, 0)} de la meta` : ''}</div></div>
-          ${aiT ? `<div class="vh-ai" title="Ya colocados en el CIT (p. ej. APROBADO INFORMA) que el ejecutivo todavía no pasa a formalizado. Ya suman a la colocación; detalle abajo."><div class="et">Aprobado informa</div><div class="cifra ai">${fM(aiT.m)}</div><div class="small muted">${fN(aiT.n)} crédito${aiT.n === 1 ? '' : 's'}${mT ? ` · ${fP(aiT.m / mT, 0)} de la meta` : ''}</div></div>` : ''}
+          ${aiT ? `<div class="vh-ai" title="Solicitudes del día en estado APROBADO INFORMA: la obligación ya está creada pero falta pasarla a formalizado. Mañana aparecen en el CIT. Son parte del aprobado sin formalizar."><div class="et">Aprobado informa hoy</div><div class="cifra ai">${fM(aiT.m)}</div><div class="small muted">${fN(aiT.n)} crédito${aiT.n === 1 ? '' : 's'}${mT ? ` · ${fP(aiT.m / mT, 0)} de la meta` : ''}</div></div>` : ''}
           <div><div class="et">Proyección de cierre</div><div class="cifra pr">${fM(proy(T))}</div><div class="small">${mT ? `${sem(proy(T) / mT, 1)} de la meta` : ''}</div></div>
           <div><div class="et">Meta del día</div><div class="cifra mt">${mT ? fM(mT) : '—'}</div><div class="small muted">${sT.n ? `comprometido ${fM(sT.monto)}` : 'sin compromiso cargado'}</div></div>
         </div>
@@ -2375,6 +2437,7 @@ function cajaVivo(f, eqSel) {
     <div class="tabla-wrap"><table class="t resp fm tdia tvivo"><thead><tr><th>Grupo</th><th class="num">Formalizado · #</th><th class="num">Meta del día</th>${conComp ? '<th class="num c">Compromiso</th>' : ''}
       <th>Avance vs meta</th><th class="num">Proyección</th><th class="num">Proy. vs meta</th><th class="num">Aprobado s/f · #</th><th class="num">Análisis · TUD</th><th class="num">Rechazos</th></tr></thead><tbody>${tabla}</tbody></table></div>
   </div>
+  ${cajaAIHist(f, eqSel)}
   ${cajaPend(V, eqSel)}
   ${cajaPorForm(V, eqSel)}
   <div class="caja" id="segRech"><div class="fm-cab"><h3>Rechazos de hoy · ${esc(nomSel)}</h3><span class="muted small">${fN(rech.length)} rechazados</span></div>
@@ -2411,6 +2474,15 @@ function cajaVivo(f, eqSel) {
 function conectarVivo(f, eqSel) {
   const rec = $('sVivoRec');
   if (rec) rec.onclick = () => { delete S.vivo[f]; cargarVivo(f); };
+  const bai = $('sAIX');
+  if (bai) bai.onclick = () => {
+    const ok_ = entraEn(eqSel), L = [];
+    for (const d of diasAI(f)) for (const r of d.filas) if (ok_(r.eq, r.nit) && esAI(r)) L.push({ d: d.fecha, r });
+    L.sort((a, b) => b.d.localeCompare(a.d) || b.r.m - a.r.m);
+    excel(`Aprobado_informa_diario_${nomArch(eqSel)}_${f.slice(0, 7)}.xlsx`, 'Aprobado informa', L.map(({ d, r }) => ({
+      'Día': d, 'Solicitud': r.s, 'Asesor': r.prom && !r.prom.startsWith('(') ? r.prom : '', 'Equipo': nom(r.eq), 'Tipo de crédito': tipoNom(r.tipo),
+      'Estado': r.est, 'Monto C$': +r.m || 0, 'Hora de aprobación': r.ha || '' })));
+  };
   $('vSeguimiento').querySelectorAll('[data-rf]').forEach((b) => (b.onclick = () => { S.seg.rf = b.dataset.rf; pintar(); }));
   const b = $('sVivoRes'), V = S.vivo?.[f];
   if (V?.filas) { conectarPend(V, eqSel); conectarPorForm(V, eqSel); }
@@ -2434,6 +2506,7 @@ function conectarVivo(f, eqSel) {
     const det = eqSel === TOTAL ? `\n\nCanales\n${CANALES.map(lin).join('\n')}\n\n` + Object.keys(ZONAS).map((z) => `${z}\n${ZONAS[z].map(lin).join('\n')}`).join('\n\n') + `\n\n${lin(CORP)}` : '';
     const txt = `⏱️ Avance del día · ${NDIA[dia(f)].toLowerCase()} ${ddmm(f)} · ${hora}\n${eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel)}: formalizado ${fC(o.form)} (${o.formN} créditos)${md ? ` · meta ${fC(md)}` : ''}\n`
       + `Proyección de cierre: ${fC(p)}${md ? ` (${fP(p / md, 0)})` : ''} · máximo ${fC(o.form + o.apr + o.motor)}\nAprobado sin formalizar: ${fC(o.apr + o.motor)} (${o.aprN + o.motorN})\n`
+      + (() => { const ai = sumaAI(V.filas.filter((r) => entraEn(eqSel)(r.eq, r.nit))); return ai.n ? `  de eso, aprobado informa: ${fC(ai.m)} (${ai.n})\n` : ''; })()
       + `En análisis: ${o.pre + o.ana} · TUD: ${o.tud} · Rechazados: ${o.rech} (${o.resc} rescatables)` + det;
     try { await navigator.clipboard.writeText(txt); toast('Avance copiado: péguelo en WhatsApp'); } catch { toast('No se pudo copiar'); }
   };
