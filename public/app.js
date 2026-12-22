@@ -2179,12 +2179,12 @@ function cajaPend(V, eqSel) {
   const filasT = (o) => PEND_T.map((t) => `<td class="num" data-et="${t[1]}">${celda(o[t[0]])}</td>`).join('');
   // por equipo (solo en zonas y totales) y por asesor
   const agrupa = (k) => { const G = {}; for (const r of mias) (G[k(r)] ||= []).push(r); return G; };
-  const porEq = Object.entries(agrupa((r) => r.eq)).map(([eq, l]) => ({ eq, ...sumaPend(l), max: Math.max(...l.map((r) => r.d)) })).sort((a, b) => b.m - a.m);
+  const porEq = Object.entries(agrupa((r) => r.eq)).map(([eq, l]) => ({ eq, ...sumaPend(l), ai: sumaPend(l.filter((r) => /INFORMA/.test(r.est || ''))), max: Math.max(...l.map((r) => r.d)) })).sort((a, b) => b.m - a.m);
   const porAs = Object.values(agrupa((r) => r.nit || r.prom || '(sin asesor)')).map((l) => ({ nombre: l[0].prom || '(sin asesor)', eq: l[0].eq, ...sumaPend(l), ai: sumaPend(l.filter((r) => /INFORMA/.test(r.est || ''))), max: Math.max(...l.map((r) => r.d)) }))
     .sort((a, b) => b.m - a.m);
   const pt = S.seg.pt || 'todos', lista = mias.filter((r) => pt === 'todos' || tramoDe(r.d) === pt);
-  const tablaEq = varios && porEq.length > 1 ? `<h4 class="vivo-sub">Por equipo</h4><div class="tabla-wrap"><table class="t resp tdia"><thead><tr><th>Equipo</th>${thT}<th class="num">Total</th><th class="num">Más antiguo</th></tr></thead><tbody>
-    ${porEq.map((e) => `<tr><td data-et="Equipo"><a href="#" data-seq="${esc(e.eq)}">${esc(nom(e.eq))}</a></td>${filasT(e)}<td class="num" data-et="Total"><b>${fC(e.m)}</b> <span class="muted small">· ${e.n}</span></td><td class="num" data-et="Más antiguo">${dias(e.max)}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const tablaEq = varios && porEq.length > 1 ? `<h4 class="vivo-sub">Por equipo</h4><div class="tabla-wrap"><table class="t resp tdia"><thead><tr><th>Equipo</th>${thT}<th class="num">Total</th><th class="num" title="De ese total, los que están en APROBADO INFORMA">Aprob. informa · #</th><th class="num">Más antiguo</th></tr></thead><tbody>
+    ${porEq.map((e) => `<tr><td data-et="Equipo"><a href="#" data-seq="${esc(e.eq)}">${esc(nom(e.eq))}</a></td>${filasT(e)}<td class="num" data-et="Total"><b>${fC(e.m)}</b> <span class="muted small">· ${e.n}</span></td><td class="num ai-c" data-et="Aprobado informa">${e.ai.n ? `${fC(e.ai.m)} <span class="muted small">· ${e.ai.n}</span>` : '<span class="muted">—</span>'}</td><td class="num" data-et="Más antiguo">${dias(e.max)}</td></tr>`).join('')}</tbody></table></div>` : '';
   const tablaAs = porAs.length ? `<h4 class="vivo-sub">Por asesor</h4><div class="tabla-wrap corta"><table class="t resp tdia"><thead><tr><th>Asesor</th>${varios ? '<th>Equipo</th>' : ''}${thT}<th class="num">Total</th><th class="num" title="De ese total, los que están en APROBADO INFORMA">Aprob. informa · #</th><th class="num">Más antiguo</th></tr></thead><tbody>
     ${porAs.map((a) => `<tr><td data-et="Asesor">${esc(a.nombre)}</td>${varios ? `<td data-et="Equipo">${esc(nom(a.eq))}</td>` : ''}${filasT(a)}<td class="num" data-et="Total"><b>${fC(a.m)}</b> <span class="muted small">· ${a.n}</span></td><td class="num ai-c" data-et="Aprobado informa">${a.ai.n ? `${fC(a.ai.m)} <span class="muted small">· ${a.ai.n}</span>` : '<span class="muted">—</span>'}</td><td class="num" data-et="Más antiguo">${dias(a.max)}</td></tr>`).join('')}</tbody></table></div>` : '';
   const detalle = mias.length ? `<details class="caja det" ${S.seg.ptAbierto ? 'open' : ''} id="sPendDet"><summary>Solicitudes para darles seguimiento (${mias.length})</summary>
@@ -2212,10 +2212,11 @@ function conectarPend(V, eqSel) {
     const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
     const G = {};
     for (const r of mias) (G[r.nit || r.prom || '(sin asesor)'] ||= []).push(r);
-    const ases = Object.values(G).map((l) => ({ nombre: l[0].prom || '(sin asesor)', eq: l[0].eq, ...sumaPend(l), max: Math.max(...l.map((r) => r.d)) })).sort((a, b) => b.m - a.m);
+    const ases = Object.values(G).map((l) => ({ nombre: l[0].prom || '(sin asesor)', eq: l[0].eq, ...sumaPend(l), ai: sumaPend(l.filter((r) => /INFORMA/.test(r.est || ''))), max: Math.max(...l.map((r) => r.d)) })).sort((a, b) => b.m - a.m);
+    const aiT = sumaPend(mias.filter((r) => /INFORMA/.test(r.est || '')));
     const txt = `📌 Aprobados sin formalizar · ${eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel)} · ${ddmm(S.seg.f)} ${hora}\n`
-      + `Total: ${fC(T.m)} (${T.n})\n` + PEND_T.map((t) => `${t[1]}: ${fC(T[t[0]].m)} (${T[t[0]].n})`).join('\n')
-      + (ases.length ? `\n\nPor asesor\n${ases.map((a) => `• ${a.nombre}${varios ? ` (${nom(a.eq)})` : ''}: ${fC(a.m)} (${a.n}) · el más antiguo ${a.max} día${a.max === 1 ? '' : 's'}`).join('\n')}` : '');
+      + `Total: ${fC(T.m)} (${T.n})${aiT.n ? ` · aprob. informa ${fC(aiT.m)} (${aiT.n})` : ''}\n` + PEND_T.map((t) => `${t[1]}: ${fC(T[t[0]].m)} (${T[t[0]].n})`).join('\n')
+      + (ases.length ? `\n\nPor asesor\n${ases.map((a) => `• ${a.nombre}${varios ? ` (${nom(a.eq)})` : ''}: ${fC(a.m)} (${a.n})${a.ai.n ? ` · aprob. informa ${fC(a.ai.m)} (${a.ai.n})` : ''} · el más antiguo ${a.max} día${a.max === 1 ? '' : 's'}`).join('\n')}` : '');
     try { await navigator.clipboard.writeText(txt); toast('Aprobados copiados: péguelo en WhatsApp'); } catch { toast('No se pudo copiar'); }
   };
 }
@@ -2430,7 +2431,7 @@ function cajaVivo(f, eqSel) {
       </div>
       <div class="vh-emb"><div class="et">Las ${fN(T.n)} solicitudes del día</div>${embudo}
         <div class="vh-mini">
-          <div><span class="et">Aprobado sin formalizar</span><b>${fM(T.apr + T.motor)}</b><span class="small muted">${fN(T.aprN)} aprobados${T.motorN ? ` + ${fN(T.motorN)} solo por motor` : ''}</span></div>
+          <div><span class="et">Aprobado sin formalizar</span><b>${fM(T.apr + T.motor)}</b><span class="small muted">${fN(T.aprN)} aprobados${T.motorN ? ` + ${fN(T.motorN)} solo por motor` : ''}${aiT.n ? ` · ${fN(aiT.n)} en aprobado informa` : ''}</span></div>
           <div><span class="et">Rechazos rescatables</span><b class="pos">${fN(T.resc)}</b><span class="small muted">${T.manchas ? `${fN(T.manchas)} a cuadro de manchas` : `de ${fN(T.rech)} rechazos`}</span></div>
         </div></div>
     </div>
@@ -2461,7 +2462,8 @@ function cajaVivo(f, eqSel) {
       ${mult.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${asesor(r)}</td>${colEq(r)}<td data-et="Reglas" class="small">${esc((r.reglas || []).join(' · '))}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
   </div>
   <div class="caja" id="segAses"><div class="fm-cab"><h3>Por asesor hoy · ${esc(nomSel)}</h3><div class="der"><span class="muted small">asesores con solicitudes asignadas</span>
-    ${ases.length ? '<button type="button" class="btn lin mini" data-foto="segAses" data-html2canvas-ignore title="Descargar como imagen">📷 Foto</button>' : ''}</div></div>
+    ${ases.length ? `<button type="button" class="btn lin mini" id="sAsesRes" data-html2canvas-ignore>Copiar para WhatsApp</button>
+    <button type="button" class="btn lin mini" data-foto="segAses" data-html2canvas-ignore title="Descargar como imagen">📷 Foto</button>` : ''}</div></div>
     ${ases.length ? `<div class="tabla-wrap corta"><table class="t resp tdia"><thead><tr><th>Asesor</th>${thEq}<th class="num">Solicitudes</th><th class="num">Formalizado · #</th><th class="num" title="Solicitudes del día en APROBADO INFORMA (parte del aprobado s/f)">Aprob. informa · #</th><th class="num">Aprobado s/f · #</th><th class="num">En análisis</th><th class="num">TUD</th><th class="num">Rechazos</th></tr></thead><tbody>
       ${ases.map((a) => `<tr><td data-et="Asesor">${esc(a.nombre)}</td>${colEq(a)}<td class="num" data-et="Solicitudes">${fN(a.n)}</td>
         <td class="num" data-et="Formalizado">${a.formN ? `<b>${fC(a.form)}</b> <span class="muted small">· ${a.formN}</span>` : '<span class="muted">—</span>'}</td>
@@ -2489,6 +2491,27 @@ function conectarVivo(f, eqSel) {
   $('vSeguimiento').querySelectorAll('[data-rf]').forEach((b) => (b.onclick = () => { S.seg.rf = b.dataset.rf; pintar(); }));
   const b = $('sVivoRes'), V = S.vivo?.[f];
   if (V?.filas) { conectarPend(V, eqSel); conectarPorForm(V, eqSel); }
+  const bas = $('sAsesRes');
+  if (bas && V?.filas) bas.onclick = async () => {
+    const ok_ = entraEn(eqSel), varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel), A = {};
+    for (const r of V.filas) {
+      if (!ok_(r.eq, r.nit) || !r.prom || r.prom.startsWith('(')) continue;
+      const a = (A[r.nit || r.prom] ||= { nombre: r.prom, eq: r.eq, n: 0, form: 0, formN: 0, ai: 0, aiN: 0, apr: 0, aprN: 0, rech: 0 });
+      a.n++;
+      if (r.g === 'form') { a.form += +r.m; a.formN++; }
+      else if (r.g === 'apr' || r.g === 'motor') { a.apr += +r.m; a.aprN++; if (esAI(r)) { a.ai += +r.m; a.aiN++; } }
+      else if (r.g === 'rech') a.rech++;
+    }
+    const L = Object.values(A).sort((a, b) => b.form - a.form || b.ai - a.ai || b.apr - a.apr || b.n - a.n);
+    const hora = new Date(V.actualizado).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Managua' });
+    const txt = `👥 Por asesor hoy · ${eqSel in ZONAS ? 'Total ' + eqSel : lbl(eqSel)} · ${ddmm(f)} ${hora}\n`
+      + L.map((a) => `• ${a.nombre}${varios ? ` (${nom(a.eq)})` : ''}: ${a.n} sol.`
+        + (a.formN ? ` · formalizado ${fC(a.form)} (${a.formN})` : '')
+        + (a.aiN ? ` · aprob. informa ${fC(a.ai)} (${a.aiN})` : '')
+        + (a.aprN > a.aiN ? ` · otros aprobados s/f ${fC(a.apr - a.ai)} (${a.aprN - a.aiN})` : '')
+        + (a.rech ? ` · rechazos ${a.rech}` : '')).join('\n');
+    try { await navigator.clipboard.writeText(txt); toast('Asesores copiados: péguelo en WhatsApp'); } catch { toast('No se pudo copiar'); }
+  };
   const bx = $('sRescX');
   if (bx && V?.filas) bx.onclick = () => {
     const ok_ = entraEn(eqSel), rf = S.seg.rf || 'todos';
