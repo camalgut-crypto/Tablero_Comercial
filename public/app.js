@@ -2360,12 +2360,13 @@ function cajaVivo(f, eqSel) {
   const conComp = hojas(TOTAL).some((h) => cdDe(f, h)?.monto != null);
   const orden = [['Canales'], ...CANALES, ['Centros de negocio · Zona 1'], ...ZONAS['Zona 1'], 'Zona 1', ['Centros de negocio · Zona 2'], ...ZONAS['Zona 2'], 'Zona 2',
     ['Corporativo y consolidados'], CORP, CDN, TOTAL];
-  const nCol = conComp ? 10 : 9;
+  const nCol = conComp ? 11 : 10;
   const tabla = orden.map((it) => {
     if (Array.isArray(it)) return `<tr class="zona"><td colspan="${nCol}">${esc(it[0])}</td></tr>`;
     const o = sumaVivo(filas, it), md = meta(it), s = sumaDia(f, it), hoja = esHoja(it);
     return `<tr class="${it === TOTAL ? 'tot' : hoja ? '' : 'sub'}${it === eqSel ? ' sel' : ''}"><td data-et="Grupo"><a href="#" data-seq="${esc(it)}">${esc(it in ZONAS ? 'Total ' + it : lbl(it))}</a></td>
       <td class="num" data-et="Formalizado"><b>${fC(o.form)}</b> <span class="muted small">· ${fN(o.formN)}</span></td>
+      <td class="num ai-c" data-et="Aprobado informa">${(() => { const ai = sumaAI(filas.filter((r) => entraEn(it)(r.eq, r.nit))); return ai.n ? `${fC(ai.m)} <span class="muted small">· ${ai.n}</span>` : '<span class="muted">—</span>'; })()}</td>
       <td class="num" data-et="Meta del día">${md ? fC(md) : '—'}</td>
       ${conComp ? `<td class="num c" data-et="Compromiso">${s.n ? fC(s.monto) : '<span class="muted">—</span>'}</td>` : ''}
       <td data-et="Avance vs meta" class="av-cel">${avance(o, md)}</td>
@@ -2434,7 +2435,7 @@ function cajaVivo(f, eqSel) {
         </div></div>
     </div>
     <h4 class="vivo-sub">Por equipo <span class="muted small">· toque un equipo para filtrar</span></h4>
-    <div class="tabla-wrap"><table class="t resp fm tdia tvivo"><thead><tr><th>Grupo</th><th class="num">Formalizado · #</th><th class="num">Meta del día</th>${conComp ? '<th class="num c">Compromiso</th>' : ''}
+    <div class="tabla-wrap"><table class="t resp fm tdia tvivo"><thead><tr><th>Grupo</th><th class="num">Formalizado · #</th><th class="num" title="Solicitudes del día en APROBADO INFORMA (parte del aprobado s/f)">Aprob. informa · #</th><th class="num">Meta del día</th>${conComp ? '<th class="num c">Compromiso</th>' : ''}
       <th>Avance vs meta</th><th class="num">Proyección</th><th class="num">Proy. vs meta</th><th class="num">Aprobado s/f · #</th><th class="num">Análisis · TUD</th><th class="num">Rechazos</th></tr></thead><tbody>${tabla}</tbody></table></div>
   </div>
   ${cajaAIHist(f, eqSel)}
