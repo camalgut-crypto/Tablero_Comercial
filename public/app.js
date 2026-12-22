@@ -2234,6 +2234,7 @@ function cajaPorForm(V, eqSel) {
   const cab = `<div class="fm-cab"><h3>Ya colocados sin pasar a formalizado · ${esc(nomSel)}</h3>
     <div class="der">${foto ? `<span class="small muted">CIT al ${esc(fFecha(foto))}</span>` : ''}
     ${mias.length ? `<button type="button" class="btn lin mini" id="sPFRes" data-html2canvas-ignore>Copiar para WhatsApp</button>
+    <button type="button" class="btn lin mini" id="sPFX" data-html2canvas-ignore title="Descargar el detalle en Excel">⬇ Excel</button>
     <button type="button" class="btn lin mini" data-foto="segPF" data-html2canvas-ignore title="Descargar como imagen">📷 Foto</button>` : ''}</div></div>`;
   const G = {};
   for (const r of mias) (G[r.nit || r.prom || '(sin asesor)'] ||= []).push(r);
@@ -2256,6 +2257,13 @@ function conectarPorForm(V, eqSel) {
   const det = $('sPFDet');
   if (det) det.ontoggle = () => { S.seg.pfAbierto = det.open; };
   const b = $('sPFRes'), P = V?.meta?.porform;
+  const bx = $('sPFX');
+  if (bx && P) bx.onclick = () => {
+    const ok_ = entraEn(eqSel), mias = P.filter((r) => ok_(r.eq, r.nit)).sort((a, b) => (b.d ?? 0) - (a.d ?? 0) || b.m - a.m);
+    excel(`Aprobado_informa_${nomArch(eqSel)}_${S.seg.f}.xlsx`, 'Aprobado informa', mias.map((r) => ({
+      'Crédito': r.ll || '', 'Solicitud': r.s, 'Asesor': r.prom || '', 'Equipo': nom(r.eq), 'Tipo de crédito': tipoNom(r.tipo),
+      'Estado en Genesis': r.est || '', 'Monto C$': +r.m || 0, 'Fecha en el CIT': r.fc || '', 'Días hábiles': r.d ?? 0, 'Antigüedad': PF_T.find((t) => t[0] === tramoPF(r.d))[1] })));
+  };
   if (!b || !P) return;
   b.onclick = async () => {
     const ok_ = entraEn(eqSel), mias = P.filter((r) => ok_(r.eq, r.nit)), T = sumaPF(mias), varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel);
@@ -2308,6 +2316,8 @@ function cajaVivo(f, eqSel) {
   // equipo elegido
   const ok_ = entraEn(eqSel), mias = filas.filter((r) => ok_(r.eq, r.nit)), T = sumaVivo(filas, eqSel), mT = meta(eqSel), sT = sumaDia(f, eqSel);
   const varios = eqSel in ZONAS || [TOTAL, CDN].includes(eqSel);
+  // aprobado informa: ya colocados en el CIT sin pasar a formalizado (meta.porform)
+  const PFv = V.meta?.porform, aiT = Array.isArray(PFv) ? sumaPF(PFv.filter((r) => ok_(r.eq, r.nit))) : null;
   // embudo del día: en qué estado están las solicitudes del día
   const EMB = [['form', 'Formalizadas', T.formN], ['apr', 'Aprobadas sin formalizar', T.aprN + T.motorN], ['ana', 'En análisis', T.pre + T.ana], ['tud', 'TUD', T.tud], ['rech', 'Rechazadas', T.rech]];
   const nEmb = EMB.reduce((a, x) => a + x[2], 0) || 1;
@@ -2345,8 +2355,9 @@ function cajaVivo(f, eqSel) {
       <button type="button" class="btn lin mini" data-foto="segVivo" data-html2canvas-ignore title="Descargar como imagen">📷 Foto</button></div></div>
     <div class="vivo-hero">
       <div class="vh-av">
-        <div class="vh-cifras">
+        <div class="vh-cifras${aiT ? ' c4' : ''}">
           <div><div class="et">Formalizado</div><div class="cifra">${fM(T.form)}</div><div class="small muted">${fN(T.formN)} créditos${mT ? ` · ${fP(T.form / mT, 0)} de la meta` : ''}</div></div>
+          ${aiT ? `<div class="vh-ai" title="Ya colocados en el CIT (p. ej. APROBADO INFORMA) que el ejecutivo todavía no pasa a formalizado. Ya suman a la colocación; detalle abajo."><div class="et">Aprobado informa</div><div class="cifra ai">${fM(aiT.m)}</div><div class="small muted">${fN(aiT.n)} crédito${aiT.n === 1 ? '' : 's'}${mT ? ` · ${fP(aiT.m / mT, 0)} de la meta` : ''}</div></div>` : ''}
           <div><div class="et">Proyección de cierre</div><div class="cifra pr">${fM(proy(T))}</div><div class="small">${mT ? `${sem(proy(T) / mT, 1)} de la meta` : ''}</div></div>
           <div><div class="et">Meta del día</div><div class="cifra mt">${mT ? fM(mT) : '—'}</div><div class="small muted">${sT.n ? `comprometido ${fM(sT.monto)}` : 'sin compromiso cargado'}</div></div>
         </div>
@@ -2377,7 +2388,8 @@ function cajaVivo(f, eqSel) {
         <li>${etqCat('no')} una sola regla que no cambia pronto (capacidad de pago, listas, mora Instacredit, zona de riesgo…).</li>
         <li>No cuentan las reglas informativas del motor.</li></ul></div></div>
     <div class="fm-cab vivo-sub"><h4>Para rescatar (${rescT.length})</h4>
-      <div class="seg" role="group" aria-label="Filtrar">${[['todos', 'Todos'], ['resc', 'Rescatables'], ['manchas', 'Cuadro de manchas']].map(([k, t]) => `<button type="button" class="${rf === k ? 'on' : ''}" aria-pressed="${rf === k}" data-rf="${k}">${t}</button>`).join('')}</div></div>
+      <div class="der"><div class="seg" role="group" aria-label="Filtrar">${[['todos', 'Todos'], ['resc', 'Rescatables'], ['manchas', 'Cuadro de manchas']].map(([k, t]) => `<button type="button" class="${rf === k ? 'on' : ''}" aria-pressed="${rf === k}" data-rf="${k}">${t}</button>`).join('')}</div>
+      ${resc.length ? `<button type="button" class="btn lin mini" id="sRescX" data-html2canvas-ignore title="Descargar el detalle en Excel">⬇ Excel</button>` : ''}</div></div>
     ${resc.length ? `<div class="tabla-wrap corta"><table class="t resp"><thead><tr><th>Solicitud</th><th>Asesor</th>${thEq}<th>Tipo</th><th>Causa</th><th>¿Cuándo se puede rescatar?</th></tr></thead><tbody>
       ${resc.map((r) => `<tr><td data-et="Solicitud" class="nowrap">${r.s}</td><td data-et="Asesor">${asesor(r)}</td>${colEq(r)}<td data-et="Tipo">${etqCat(r.cat)}</td><td data-et="Causa">${esc(r.causa)}</td><td data-et="¿Cuándo?" class="small">${esc(r.resc || '')}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted small">Ningún rechazo rescatable por ahora.</p>'}
@@ -2402,6 +2414,16 @@ function conectarVivo(f, eqSel) {
   $('vSeguimiento').querySelectorAll('[data-rf]').forEach((b) => (b.onclick = () => { S.seg.rf = b.dataset.rf; pintar(); }));
   const b = $('sVivoRes'), V = S.vivo?.[f];
   if (V?.filas) { conectarPend(V, eqSel); conectarPorForm(V, eqSel); }
+  const bx = $('sRescX');
+  if (bx && V?.filas) bx.onclick = () => {
+    const ok_ = entraEn(eqSel), rf = S.seg.rf || 'todos';
+    const L = V.filas.filter((r) => ok_(r.eq, r.nit) && r.g === 'rech' && ['resc', 'manchas'].includes(r.cat) && (rf === 'todos' || r.cat === rf))
+      .sort((a, b) => (a.cat === b.cat ? String(a.causa || '').localeCompare(String(b.causa || '')) : a.cat === 'resc' ? -1 : 1));
+    excel(`Rechazos_rescatables_${nomArch(eqSel)}_${f}.xlsx`, 'Rescatables', L.map((r) => ({
+      'Solicitud': r.s, 'Asesor': r.prom && !r.prom.startsWith('(') ? r.prom : '', 'Equipo': nom(r.eq), 'Tipo de crédito': tipoNom(r.tipo),
+      'Monto C$': +r.m || 0, 'Clasificación': VIVO_CAT[r.cat]?.[0] || r.cat, 'Causa': r.causa || '', '¿Cuándo se puede rescatar?': r.resc || '',
+      'Reglas del motor': (r.reglas || []).join(' · ') })));
+  };
   if (!b || !V?.filas) return;
   b.onclick = async () => {
     const pct = V.meta?.hist?.pct ?? 0, meta = (e) => S.M.U[e]?.dias[f]?.meta || 0;
@@ -2599,6 +2621,19 @@ function pintarAuditoria() {
 function descargar(nombre, contenido, tipo) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([contenido], { type: tipo })); a.download = nombre;
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800);
+}
+// Excel (.xlsx) a partir de una lista de objetos: una columna por llave, anchos según el contenido
+const nomArch = (eq) => String(eq in ZONAS ? 'Total ' + eq : lbl(eq)).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '_');
+function excel(nombre, hoja, filas) {
+  if (typeof XLSX === 'undefined') { toast('No cargó la librería de Excel; recargue la página'); return; }
+  if (!filas.length) { toast('No hay filas para descargar'); return; }
+  const ws = XLSX.utils.json_to_sheet(filas), cab = Object.keys(filas[0]);
+  ws['!cols'] = cab.map((k) => ({ wch: Math.min(60, Math.max(k.length, ...filas.map((r) => String(r[k] ?? '').length)) + 2) }));
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: filas.length, c: cab.length - 1 } }) };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, hoja.slice(0, 31));
+  XLSX.writeFile(wb, nombre);
+  toast('Descarga lista');
 }
 // CSV con ; y BOM: Excel en español lo abre en columnas
 function csv(nombre, cab, filas) {

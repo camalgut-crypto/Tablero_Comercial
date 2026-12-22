@@ -415,6 +415,12 @@ h3.sub-sec { margin: 22px 0 10px; font-size: 15px; color: var(--gris); }
 .vh-cifras .cifra { font-size: 26px; font-weight: 800; line-height: 1.15; color: var(--verde-osc); }
 .vh-cifras .cifra.pr { color: var(--texto); } .vh-cifras .cifra.mt { color: var(--gris); }
 [data-tema="oscuro"] .vh-cifras .cifra { color: var(--ok); } [data-tema="oscuro"] .vh-cifras .cifra.pr { color: var(--texto); } [data-tema="oscuro"] .vh-cifras .cifra.mt { color: var(--gris); }
+/* aprobado informa: cifra en tono tenue, al lado de formalizado */
+.vh-cifras.c4 { grid-template-columns: repeat(4, 1fr); }
+.vh-cifras.c4 .cifra { font-size: 23px; }
+@media (max-width: 560px) { .vh-cifras.c4 { grid-template-columns: repeat(2, 1fr); } }
+.vh-ai { border: 1px dashed var(--borde); border-radius: 8px; padding: 2px 8px; opacity: .85; }
+.vh-cifras .cifra.ai, [data-tema="oscuro"] .vh-cifras .cifra.ai { color: color-mix(in srgb, var(--ok) 55%, var(--gris)); }
 .av { position: relative; height: 12px; background: var(--pista); border-radius: 4px; min-width: 110px; }
 .av.grande { height: 22px; border-radius: 6px; }
 .av i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; }
